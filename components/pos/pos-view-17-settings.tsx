@@ -399,29 +399,6 @@ export function PosView17Settings() {
         </button>
       </div>
 
-      {/* Acceso directo al Apartado de Integraciones */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#DCE3DF] bg-[#F6F5F0] p-5 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#1E6B4E] text-white shadow-sm">
-            <KeyRound className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 className="text-sm font-bold text-[#111827]">Apartado de Integraciones y Variables de Empresa</h2>
-            <p className="text-xs text-[#52635A]">
-              Configura tus credenciales y API keys individuales para Facturación SENIAT (The Factory HKA) y Cashea BNPL.
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => navigateTo('POS-18')}
-          className="rounded-2xl bg-[#1E6B4E] px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#16523B] transition"
-        >
-          Gestionar Integraciones y Credenciales
-        </button>
-      </div>
-
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Parámetros Operativos (7 cols) */}
         <div className="space-y-4 lg:col-span-7">

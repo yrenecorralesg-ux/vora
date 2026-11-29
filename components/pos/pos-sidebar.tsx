@@ -190,24 +190,13 @@ export function PosSidebar() {
         },
       ]
       : []),
-    ...(allowView('POS-18')
-      ? [
-        {
-          id: 'integrations',
-          label: 'Integraciones',
-          icon: KeyRound,
-          isActive: currentView === 'POS-18',
-          onClick: () => navigateTo('POS-18'),
-        },
-      ]
-      : []),
     ...(allowView('POS-17')
       ? [
         {
           id: 'settings',
           label: 'Configuración',
           icon: Settings,
-          isActive: currentView === 'POS-17',
+          isActive: currentView === 'POS-17' || currentView === 'POS-18',
           onClick: () => navigateTo('POS-17'),
         },
       ]

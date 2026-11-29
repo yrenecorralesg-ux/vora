@@ -28,6 +28,12 @@ import {
   Image as ImageIcon,
   ChevronDown,
   ChevronRight,
+  KeyRound,
+  ShieldCheck,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Check,
 } from 'lucide-react';
 
 import { TenantUsersPanel } from '@/components/tenant-users-panel';
@@ -180,6 +186,9 @@ export function TenantTabs(props: TenantTabsProps) {
         <TabsTrigger value="dominios" className="gap-1.5">
           <Globe className="h-4 w-4" /> Dominios
         </TabsTrigger>
+        <TabsTrigger value="integraciones" className="gap-1.5">
+          <KeyRound className="h-4 w-4" /> Integraciones
+        </TabsTrigger>
         <TabsTrigger value="auditoria" className="gap-1.5">
           <ScrollText className="h-4 w-4" /> Auditoría
         </TabsTrigger>
@@ -214,6 +223,14 @@ export function TenantTabs(props: TenantTabsProps) {
       </TabsContent>
       <TabsContent value="dominios" className="mt-6">
         <DominiosTab domains={domains} />
+      </TabsContent>
+      <TabsContent value="integraciones" className="mt-6">
+        <IntegracionesTab
+          tenantId={tenant.id}
+          tenantRif={tenant.tax_id}
+          tenantLegalName={tenant.legal_name}
+          tenantCommercialName={tenant.commercial_name}
+        />
       </TabsContent>
       <TabsContent value="auditoria" className="mt-6">
         <AuditoriaTab auditLogs={auditLogs} />
@@ -1911,4 +1928,592 @@ function formatDateTime(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Integraciones                                                             */
+/* -------------------------------------------------------------------------- */
+
+function CasheaIconMini({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none">
+      <rect width="24" height="24" rx="6" fill="#FFD200" />
+      <path
+        d="M14.8 7.5C13.8 6.5 12.2 6 10.5 6C6.9 6 4 8.7 4 12C4 15.3 6.9 18 10.5 18C12.2 18 13.8 17.5 14.8 16.5L13.2 14.9C12.5 15.6 11.5 16 10.5 16C8.2 16 6.3 14.2 6.3 12C6.3 9.8 8.2 8 10.5 8C11.5 8 12.5 8.4 13.2 9.1L14.8 7.5Z"
+        fill="#111827"
+      />
+      <circle cx="17.5" cy="12" r="2.2" fill="#111827" />
+    </svg>
+  );
+}
+
+function IntegracionesTab({
+  tenantId,
+  tenantRif,
+  tenantLegalName,
+  tenantCommercialName,
+}: {
+  tenantId: string;
+  tenantRif?: string | null;
+  tenantLegalName?: string | null;
+  tenantCommercialName?: string | null;
+}) {
+  const [activeSubTab, setActiveSubTab] = React.useState<'hka' | 'cashea'>('hka');
+  const [loading, setLoading] = React.useState(true);
+
+  // HKA State
+  const [hkaEnabled, setHkaEnabled] = React.useState(false);
+  const [hkaEnvironment, setHkaEnvironment] = React.useState<'sandbox' | 'production'>('sandbox');
+  const [hkaUser, setHkaUser] = React.useState('');
+  const [hkaPassword, setHkaPassword] = React.useState('');
+  const [hasHkaPassword, setHasHkaPassword] = React.useState(false);
+  const [showHkaPassword, setShowHkaPassword] = React.useState(false);
+  const [companyRif, setCompanyRif] = React.useState(tenantRif || '');
+  const [legalName, setLegalName] = React.useState(tenantLegalName || tenantCommercialName || '');
+  const [fiscalAddress, setFiscalAddress] = React.useState('');
+  const [secretRef, setSecretRef] = React.useState('');
+  const [hkaStatus, setHkaStatus] = React.useState<'sin_configurar' | 'sandbox_verificado' | 'productivo_activo' | 'error'>('sin_configurar');
+  const [savingHka, setSavingHka] = React.useState(false);
+  const [testingHka, setTestingHka] = React.useState(false);
+  const [testResultHka, setTestResultHka] = React.useState<{ ok: boolean; message: string } | null>(null);
+
+  // Cashea State
+  const [casheaEnabled, setCasheaEnabled] = React.useState(false);
+  const [casheaEnvironment, setCasheaEnvironment] = React.useState<'sandbox' | 'production'>('sandbox');
+  const [casheaApiKey, setCasheaApiKey] = React.useState('');
+  const [hasCasheaApiKey, setHasCasheaApiKey] = React.useState(false);
+  const [showCasheaApiKey, setShowCasheaApiKey] = React.useState(false);
+  const [casheaTerminalUuid, setCasheaTerminalUuid] = React.useState('');
+  const [casheaStoreId, setCasheaStoreId] = React.useState('');
+  const [casheaStoreName, setCasheaStoreName] = React.useState(tenantCommercialName || '');
+  const [casheaMinAmount, setCasheaMinAmount] = React.useState<number>(25);
+  const [casheaStatus, setCasheaStatus] = React.useState<'sin_configurar' | 'conectado' | 'error'>('sin_configurar');
+  const [savingCashea, setSavingCashea] = React.useState(false);
+  const [testingCashea, setTestingCashea] = React.useState(false);
+  const [testResultCashea, setTestResultCashea] = React.useState<{ ok: boolean; message: string } | null>(null);
+
+  const fetchIntegrations = React.useCallback(async () => {
+    try {
+      setLoading(true);
+      const res = await fetch(`/api/admin/tenants/${tenantId}/integrations`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.ok) return;
+
+      if (data.hka) {
+        setHkaEnabled(Boolean(data.hka.enabled));
+        setHkaEnvironment(data.hka.environment === 'production' ? 'production' : 'sandbox');
+        setHkaUser(data.hka.user || '');
+        setHasHkaPassword(Boolean(data.hka.hasPassword));
+        setCompanyRif(data.hka.company_rif || tenantRif || '');
+        setLegalName(data.hka.company_legal_name || tenantLegalName || tenantCommercialName || '');
+        if (data.hka.fiscal_address) setFiscalAddress(data.hka.fiscal_address);
+        setSecretRef(data.hka.secret_reference || '');
+        setHkaStatus(data.hka.status || 'sin_configurar');
+      }
+
+      if (data.cashea) {
+        setCasheaEnabled(Boolean(data.cashea.enabled));
+        setCasheaEnvironment(data.cashea.environment === 'production' ? 'production' : 'sandbox');
+        setHasCasheaApiKey(Boolean(data.cashea.hasApiKey));
+        setCasheaTerminalUuid(data.cashea.terminal_uuid || '');
+        setCasheaStoreId(data.cashea.store_id || '');
+        setCasheaStoreName(data.cashea.store_name || tenantCommercialName || '');
+        setCasheaMinAmount(data.cashea.min_amount || 25);
+        setCasheaStatus(data.cashea.status || 'sin_configurar');
+      }
+    } catch {
+      // Ignorar error de red en carga inicial
+    } finally {
+      setLoading(false);
+    }
+  }, [tenantId, tenantRif, tenantLegalName, tenantCommercialName]);
+
+  React.useEffect(() => {
+    fetchIntegrations();
+  }, [fetchIntegrations]);
+
+  const handleSaveHka = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingHka(true);
+    setTestResultHka(null);
+    try {
+      const payload: Record<string, any> = {
+        action: 'save_hka',
+        enabled: hkaEnabled,
+        environment: hkaEnvironment,
+        user: hkaUser.trim(),
+        company_rif: companyRif.trim(),
+        company_legal_name: legalName.trim(),
+        fiscal_address: fiscalAddress.trim(),
+        secret_reference: secretRef.trim(),
+      };
+      if (hkaPassword.trim()) {
+        payload.password = hkaPassword.trim();
+      }
+      const res = await fetch(`/api/admin/tenants/${tenantId}/integrations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || 'Error al guardar credenciales HKA');
+        return;
+      }
+      if (hkaPassword.trim()) {
+        setHasHkaPassword(true);
+        setHkaPassword('');
+      }
+      alert('Configuración de The Factory HKA guardada exitosamente.');
+    } finally {
+      setSavingHka(false);
+    }
+  };
+
+  const handleTestHka = async () => {
+    setTestingHka(true);
+    setTestResultHka(null);
+    try {
+      const payload: Record<string, any> = {
+        action: 'test_hka',
+        environment: hkaEnvironment,
+        user: hkaUser.trim(),
+        company_rif: companyRif.trim(),
+        company_legal_name: legalName.trim(),
+        fiscal_address: fiscalAddress.trim(),
+        secret_reference: secretRef.trim(),
+      };
+      if (hkaPassword.trim()) {
+        payload.password = hkaPassword.trim();
+      }
+      const res = await fetch(`/api/admin/tenants/${tenantId}/integrations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      setTestResultHka({ ok: data.ok, message: data.message });
+      if (data.ok) {
+        setHkaStatus(hkaEnvironment === 'production' ? 'productivo_activo' : 'sandbox_verificado');
+      } else {
+        setHkaStatus('error');
+      }
+    } finally {
+      setTestingHka(false);
+    }
+  };
+
+  const handleSaveCashea = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCashea(true);
+    setTestResultCashea(null);
+    try {
+      const payload: Record<string, any> = {
+        action: 'save_cashea',
+        enabled: casheaEnabled,
+        environment: casheaEnvironment,
+        terminal_uuid: casheaTerminalUuid.trim(),
+        store_id: casheaStoreId.trim(),
+        store_name: casheaStoreName.trim(),
+        min_amount: casheaMinAmount,
+      };
+      if (casheaApiKey.trim()) {
+        payload.api_key = casheaApiKey.trim();
+      }
+      const res = await fetch(`/api/admin/tenants/${tenantId}/integrations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || 'Error al guardar credenciales Cashea');
+        return;
+      }
+      if (casheaApiKey.trim()) {
+        setHasCasheaApiKey(true);
+        setCasheaApiKey('');
+      }
+      alert('Configuración de Cashea guardada exitosamente.');
+    } finally {
+      setSavingCashea(false);
+    }
+  };
+
+  const handleTestCashea = async () => {
+    setTestingCashea(true);
+    setTestResultCashea(null);
+    try {
+      const payload: Record<string, any> = {
+        action: 'test_cashea',
+        environment: casheaEnvironment,
+        terminal_uuid: casheaTerminalUuid.trim(),
+        store_id: casheaStoreId.trim(),
+        store_name: casheaStoreName.trim(),
+        min_amount: casheaMinAmount,
+      };
+      if (casheaApiKey.trim()) {
+        payload.api_key = casheaApiKey.trim();
+      }
+      const res = await fetch(`/api/admin/tenants/${tenantId}/integrations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      setTestResultCashea({ ok: data.ok, message: data.message });
+      if (data.ok) {
+        setCasheaStatus('conectado');
+        if (data.terminal?.uuid && !casheaTerminalUuid) setCasheaTerminalUuid(data.terminal.uuid);
+        if (data.store?.id && !casheaStoreId) setCasheaStoreId(String(data.store.id));
+        if (data.store?.name && !casheaStoreName) setCasheaStoreName(data.store.name);
+        if (data.minAmountUsd) setCasheaMinAmount(data.minAmountUsd);
+      } else {
+        setCasheaStatus('error');
+      }
+    } finally {
+      setTestingCashea(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <KeyRound className="h-5 w-5 text-primary" />
+                Integraciones y Variables de Entorno de la Empresa
+              </CardTitle>
+              <CardDescription>
+                Credenciales individuales y API keys de The Factory HKA (SENIAT) y Cashea (BNPL) aisladas por empresa.
+              </CardDescription>
+            </div>
+            <Button variant="outline" size="sm" onClick={fetchIntegrations} disabled={loading} className="gap-1.5">
+              <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+              Actualizar
+            </Button>
+          </div>
+
+          <div className="flex gap-2 pt-2 border-b">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('hka')}
+              className={cn(
+                'flex items-center gap-2 border-b-2 px-4 py-2 text-xs font-semibold transition',
+                activeSubTab === 'hka'
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <ShieldCheck className="h-4 w-4" />
+              The Factory HKA (SENIAT)
+              <Badge variant={hkaStatus === 'productivo_activo' || hkaStatus === 'sandbox_verificado' ? 'default' : 'secondary'} className="text-[10px]">
+                {hkaStatus === 'productivo_activo'
+                  ? 'Producción'
+                  : hkaStatus === 'sandbox_verificado'
+                  ? 'Demo Verificado'
+                  : hkaStatus === 'error'
+                  ? 'Error'
+                  : 'Sin Configurar'}
+              </Badge>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('cashea')}
+              className={cn(
+                'flex items-center gap-2 border-b-2 px-4 py-2 text-xs font-semibold transition',
+                activeSubTab === 'cashea'
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <CasheaIconMini className="h-4 w-4" />
+              Cashea POS (BNPL)
+              <Badge variant={casheaStatus === 'conectado' ? 'default' : 'secondary'} className="text-[10px]">
+                {casheaStatus === 'conectado' ? 'Conectado' : casheaStatus === 'error' ? 'Error' : 'Sin Configurar'}
+              </Badge>
+            </button>
+          </div>
+        </CardHeader>
+
+        <CardContent>
+          {activeSubTab === 'hka' && (
+            <form onSubmit={handleSaveHka} className="space-y-4">
+              <div className="flex items-center justify-between border-b pb-4">
+                <div className="space-y-0.5">
+                  <Label className="text-sm font-semibold">Emisión Fiscal Electrónica</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Habilitar comunicación directa con los servidores de facturación electrónica de The Factory HKA.
+                  </p>
+                </div>
+                <Switch checked={hkaEnabled} onCheckedChange={setHkaEnabled} />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Ambiente de facturación</Label>
+                  <select
+                    value={hkaEnvironment}
+                    onChange={(e) => setHkaEnvironment(e.target.value as any)}
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-medium"
+                  >
+                    <option value="sandbox">Sandbox / Demo SENIAT</option>
+                    <option value="production">Producción Oficial SENIAT</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs">RIF del Emisor (SENIAT)</Label>
+                  <Input
+                    placeholder="J-12345678-9"
+                    value={companyRif}
+                    onChange={(e) => setCompanyRif(e.target.value.toUpperCase())}
+                    className="text-xs font-medium"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Razón Social Fiscal</Label>
+                  <Input
+                    placeholder="Mi Empresa, C.A."
+                    value={legalName}
+                    onChange={(e) => setLegalName(e.target.value)}
+                    className="text-xs font-medium"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs">Dirección Fiscal Completa</Label>
+                <Input
+                  placeholder="Av. Principal, Edificio Centro, Piso 1, Local 2, Ciudad, Estado"
+                  value={fiscalAddress}
+                  onChange={(e) => setFiscalAddress(e.target.value)}
+                  className="text-xs font-medium"
+                />
+              </div>
+
+              <div className="rounded-lg border bg-muted/40 p-4 space-y-4">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-primary" />
+                  <span className="text-xs font-semibold">Credenciales de API The Factory HKA</span>
+                  <span className="text-[11px] text-muted-foreground">(Aisladas y encriptadas por empresa)</span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Usuario / Login HKA</Label>
+                    <Input
+                      placeholder="Usuario asignado por The Factory HKA"
+                      value={hkaUser}
+                      onChange={(e) => setHkaUser(e.target.value)}
+                      className="font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs">Contraseña / Token HKA</Label>
+                      {hasHkaPassword && (
+                        <span className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
+                          <Check className="h-3 w-3" /> Configurada en servidor
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Input
+                        type={showHkaPassword ? 'text' : 'password'}
+                        placeholder={hasHkaPassword ? '•••••••• (ingresa nueva para cambiar)' : 'Ingresa la clave de HKA'}
+                        value={hkaPassword}
+                        onChange={(e) => setHkaPassword(e.target.value)}
+                        className="font-mono text-xs pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowHkaPassword(!showHkaPassword)}
+                        className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
+                      >
+                        {showHkaPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] text-muted-foreground">
+                    Referencia de entorno de respaldo (Opcional para administradores de infraestructura)
+                  </Label>
+                  <Input
+                    placeholder="Ej: HKA_MI_EMPRESA"
+                    value={secretRef}
+                    onChange={(e) => setSecretRef(e.target.value.toUpperCase())}
+                    className="font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              {testResultHka && (
+                <div
+                  className={cn(
+                    'rounded-lg border p-3 text-xs font-medium flex items-center gap-2',
+                    testResultHka.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-red-200 bg-red-50 text-red-800',
+                  )}
+                >
+                  {testResultHka.ok ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertCircle className="h-4 w-4 shrink-0" />}
+                  <span>{testResultHka.message}</span>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={handleTestHka} disabled={testingHka}>
+                  {testingHka ? 'Autenticando con HKA...' : 'Probar conexión API HKA'}
+                </Button>
+                <Button type="submit" size="sm" disabled={savingHka} className="gap-1.5">
+                  <Save className="h-4 w-4" />
+                  {savingHka ? 'Guardando...' : 'Guardar credenciales HKA'}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {activeSubTab === 'cashea' && (
+            <form onSubmit={handleSaveCashea} className="space-y-4">
+              <div className="flex items-center justify-between border-b pb-4">
+                <div className="space-y-0.5">
+                  <Label className="text-sm font-semibold">Pasarela Cashea (Buy Now Pay Later)</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Habilitar procesamiento de pagos presenciales en cuotas con Cashea en el punto de venta.
+                  </p>
+                </div>
+                <Switch checked={casheaEnabled} onCheckedChange={setCasheaEnabled} />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Ambiente de Cashea</Label>
+                  <select
+                    value={casheaEnvironment}
+                    onChange={(e) => setCasheaEnvironment(e.target.value as any)}
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-medium"
+                  >
+                    <option value="sandbox">Sandbox / Pruebas</option>
+                    <option value="production">Producción Oficial (external.cashea.app)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Monto Mínimo Financiable ($ USD)</Label>
+                  <Input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={casheaMinAmount}
+                    onChange={(e) => setCasheaMinAmount(parseFloat(e.target.value) || 25)}
+                    className="text-xs font-medium"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-lg border bg-muted/40 p-4 space-y-4">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-primary" />
+                  <span className="text-xs font-semibold">Credenciales de Comercio Cashea</span>
+                  <span className="text-[11px] text-muted-foreground">(Asignadas por el equipo de Cashea)</span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">API Key de Cashea</Label>
+                    {hasCasheaApiKey && (
+                      <span className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
+                        <Check className="h-3 w-3" /> Llave guardada en servidor
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <Input
+                      type={showCasheaApiKey ? 'text' : 'password'}
+                      placeholder={hasCasheaApiKey ? '•••••••••••••••• (ingresa nueva para cambiar)' : 'Ingresa el API Key de Cashea'}
+                      value={casheaApiKey}
+                      onChange={(e) => setCasheaApiKey(e.target.value)}
+                      className="font-mono text-xs pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCasheaApiKey(!showCasheaApiKey)}
+                      className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
+                    >
+                      {showCasheaApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">UUID Terminal POS</Label>
+                    <Input
+                      placeholder="e9f8cc2a-1458-4f19-..."
+                      value={casheaTerminalUuid}
+                      onChange={(e) => setCasheaTerminalUuid(e.target.value.trim())}
+                      className="font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">ID Tienda / Comercio</Label>
+                    <Input
+                      placeholder="Ej: 49414"
+                      value={casheaStoreId}
+                      onChange={(e) => setCasheaStoreId(e.target.value.trim())}
+                      className="font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Nombre Tienda / Sucursal</Label>
+                    <Input
+                      placeholder="Ej: Sede Principal"
+                      value={casheaStoreName}
+                      onChange={(e) => setCasheaStoreName(e.target.value)}
+                      className="text-xs font-medium"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {testResultCashea && (
+                <div
+                  className={cn(
+                    'rounded-lg border p-3 text-xs font-medium flex items-center gap-2',
+                    testResultCashea.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-red-200 bg-red-50 text-red-800',
+                  )}
+                >
+                  {testResultCashea.ok ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertCircle className="h-4 w-4 shrink-0" />}
+                  <span>{testResultCashea.message}</span>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={handleTestCashea} disabled={testingCashea}>
+                  {testingCashea ? 'Consultando Cashea API...' : 'Verificar terminal Cashea (/pos)'}
+                </Button>
+                <Button type="submit" size="sm" disabled={savingCashea} className="gap-1.5">
+                  <Save className="h-4 w-4" />
+                  {savingCashea ? 'Guardando...' : 'Guardar credenciales Cashea'}
+                </Button>
+              </div>
+            </form>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
