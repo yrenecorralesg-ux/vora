@@ -37,19 +37,48 @@ export interface CasheaPaymentIntent {
   status: 'pendiente_verificacion' | 'verificado' | 'rechazado';
 }
 
+export interface CasheaProviderConfig {
+  apiKey?: string;
+  targetTerminalUuid?: string;
+  baseUrl?: string;
+  environment?: 'sandbox' | 'production';
+  storeId?: string | number;
+  storeName?: string;
+  terminalName?: string;
+  minAmount?: number;
+}
+
 export class CasheaPosProvider {
   private apiKey: string;
   private targetTerminalUuid: string;
   private baseUrl: string;
+  private storeId: string | number;
+  private storeName: string;
+  private terminalName: string;
+  private minAmount: number;
 
   constructor(
-    apiKey = '30384a0ada9405c08c7a71edcdfc028788632a2c',
+    configOrApiKey: CasheaProviderConfig | string = '30384a0ada9405c08c7a71edcdfc028788632a2c',
     targetTerminalUuid = 'e9f8cc2a-1458-4f19-bf22-27462a5b6fe4',
     baseUrl = 'https://external.cashea.app',
   ) {
-    this.apiKey = apiKey;
-    this.targetTerminalUuid = targetTerminalUuid;
-    this.baseUrl = baseUrl;
+    if (typeof configOrApiKey === 'object' && configOrApiKey !== null) {
+      this.apiKey = (configOrApiKey.apiKey || '').trim();
+      this.targetTerminalUuid = (configOrApiKey.targetTerminalUuid || '').trim();
+      this.baseUrl = configOrApiKey.baseUrl || 'https://external.cashea.app';
+      this.storeId = configOrApiKey.storeId || 49414;
+      this.storeName = configOrApiKey.storeName || 'Comercio Aliado';
+      this.terminalName = configOrApiKey.terminalName || 'Caja Principal';
+      this.minAmount = typeof configOrApiKey.minAmount === 'number' ? configOrApiKey.minAmount : 25;
+    } else {
+      this.apiKey = configOrApiKey || '';
+      this.targetTerminalUuid = targetTerminalUuid;
+      this.baseUrl = baseUrl;
+      this.storeId = 49414;
+      this.storeName = 'Stunt Riders Av Principal Dalla Costa';
+      this.terminalName = 'Stunt Riders Av Principal Dalla Costa 1';
+      this.minAmount = 25;
+    }
   }
 
   private getHeaders(): Record<string, string> {
@@ -70,6 +99,13 @@ export class CasheaPosProvider {
     minAmountUsd?: number;
     message: string;
   }> {
+    if (!this.apiKey) {
+      return {
+        connected: false,
+        message: 'API Key de Cashea no configurada para este comercio. Ingrese sus credenciales en el apartado de Integraciones.',
+      };
+    }
+
     try {
       // 1. Validar terminales POS autorizadas
       const posRes = await fetch(`${this.baseUrl}/pos`, {
@@ -79,13 +115,15 @@ export class CasheaPosProvider {
       if (!posRes.ok) {
         return {
           connected: false,
-          message: `Error al conectar con Cashea API: HTTP ${posRes.status}`,
+          message: `Error al conectar con Cashea API: HTTP ${posRes.status} (Revise que el API Key sea correcto)`,
         };
       }
 
       const posData = await posRes.json();
       const terminals: CasheaPosTerminal[] = posData.pointOfSales || [];
-      const matchingTerminal = terminals.find((t) => t.uuid === this.targetTerminalUuid) || terminals[0];
+      const matchingTerminal = this.targetTerminalUuid
+        ? terminals.find((t) => t.uuid === this.targetTerminalUuid) || terminals[0]
+        : terminals[0];
 
       if (!matchingTerminal) {
         return {
@@ -107,7 +145,7 @@ export class CasheaPosProvider {
       } catch {}
 
       // 3. Obtener configuración de cuotas / monto mínimo
-      let minAmount = 25;
+      let minAmount = this.minAmount || 25;
       try {
         const configRes = await fetch(`${this.baseUrl}/config/web-checkout`, {
           headers: this.getHeaders(),
@@ -123,7 +161,7 @@ export class CasheaPosProvider {
         terminal: matchingTerminal,
         store: activeStore,
         minAmountUsd: minAmount,
-        message: `Conectado exitosamente con Cashea. Terminal: ${matchingTerminal.name} (UUID: ${matchingTerminal.uuid}). Tienda: ${activeStore?.name || 'Comercio aliado'}. Monto mínimo: $${minAmount} USD.`,
+        message: `Conectado exitosamente con Cashea. Terminal: ${matchingTerminal.name} (UUID: ${matchingTerminal.uuid}). Tienda: ${activeStore?.name || this.storeName}. Monto mínimo: $${minAmount} USD.`,
       };
     } catch (err: any) {
       return {
@@ -145,11 +183,18 @@ export class CasheaPosProvider {
     intent?: CasheaPaymentIntent;
     message: string;
   }> {
-    // Validar monto mínimo de política Cashea
-    if (params.amountUsd < 25) {
+    if (!this.apiKey) {
       return {
         success: false,
-        message: `El monto mínimo financiable por Cashea es de $25.00 USD (Monto recibido: $${params.amountUsd.toFixed(2)} USD).`,
+        message: 'Cashea no está configurado para este comercio. Ingrese su API Key en Integraciones.',
+      };
+    }
+
+    const min = this.minAmount || 25;
+    if (params.amountUsd < min) {
+      return {
+        success: false,
+        message: `El monto mínimo financiable por Cashea es de $${min.toFixed(2)} USD (Monto recibido: $${params.amountUsd.toFixed(2)} USD).`,
       };
     }
 
@@ -161,9 +206,9 @@ export class CasheaPosProvider {
     }
 
     const opId = `CSH-${Date.now().toString().slice(-6)}`;
-    const storeId = 49414;
-    const storeName = 'Stunt Riders Av Principal Dalla Costa';
-    const terminalName = 'Stunt Riders Av Principal Dalla Costa 1';
+    const storeId = this.storeId;
+    const storeName = this.storeName;
+    const terminalName = this.terminalName;
     const merchantPayout = Number((params.amountUsd * 0.95).toFixed(2));
 
     const deepLink = `cashea://pay?pos=${this.targetTerminalUuid}&store=${storeId}&ref=${opId}&amount=${params.amountUsd}&doc=${encodeURIComponent(params.customerDocument)}`;
@@ -184,7 +229,7 @@ export class CasheaPosProvider {
       operationId: opId,
       terminalUuid: this.targetTerminalUuid,
       terminalName,
-      storeId,
+      storeId: Number(storeId) || 0,
       storeName,
       amountUsd: params.amountUsd,
       customerDocument: params.customerDocument,

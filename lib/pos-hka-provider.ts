@@ -48,11 +48,17 @@ export class TheFactoryHkaProvider implements FiscalProviderInterface {
   }
 
   /**
-   * Credenciales solo en el servidor: secret_reference es el prefijo de las
-   * variables de entorno <REF>_USER y <REF>_PASSWORD (nunca se guardan en BD
-   * ni viajan al navegador).
+   * Credenciales de autenticación:
+   * 1. Prioridad: Credenciales directas configuradas por el tenant en su apartado de integraciones (BD).
+   * 2. Fallback: Variables de entorno del servidor mediante secret_reference (<REF>_USER y <REF>_PASSWORD).
    */
   private credentials(): { user: string; secret: string } | null {
+    if (this.integration.hka_user && this.integration.hka_password) {
+      const user = this.integration.hka_user.trim();
+      const secret = this.integration.hka_password.trim();
+      if (user && secret) return { user, secret };
+    }
+
     const ref = (this.integration.secret_reference ?? '').trim();
     if (!/^[A-Z][A-Z0-9_]{2,63}$/.test(ref) || typeof process === 'undefined') return null;
     const user = process.env[`${ref}_USER`];

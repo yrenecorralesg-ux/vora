@@ -117,7 +117,7 @@ export function PosModuleContent() {
             {resolvedView === 'POS-15' && <PosView15ShiftClosure />}
             {resolvedView === 'POS-16' && <PosView16Reports />}
             {resolvedView === 'POS-17' && <PosView17Settings />}
-            {resolvedView === 'POS-18' && (isFuncActive('pos_fiscal') ? <PosView18FiscalConfig /> : <PosView17Settings />)}
+            {resolvedView === 'POS-18' && <PosView18FiscalConfig />}
             {resolvedView === 'POS-19' && <PosView19Users />}
             {resolvedView === 'POS-20' && (isFuncActive('pos_order_dispatch_kds') ? <PosView20DispatchKds /> : <PosView01Dashboard />)}
           </div>

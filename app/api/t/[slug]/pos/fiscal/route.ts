@@ -12,22 +12,42 @@ export const revalidate = 0;
 /** Configuración fiscal de la empresa; sin fila, la integración está apagada. */
 async function loadIntegration(service: SupabaseClient, tenantId: string): Promise<PosFiscalIntegration> {
   const { data } = await service.from('pos_fiscal_integrations').select('*').eq('tenant_id', tenantId).maybeSingle();
-  return (
-    (data as PosFiscalIntegration | null) ?? {
-      id: '',
+  if (data) return data as PosFiscalIntegration;
+
+  const { data: posInteg } = await service.from('pos_integrations').select('*').eq('tenant_id', tenantId).maybeSingle();
+  if (posInteg) {
+    return {
+      id: posInteg.id,
       tenant_id: tenantId,
       provider: 'HKA',
-      environment: 'sandbox',
-      enabled: false,
-      company_rif: null,
-      company_legal_name: null,
-      fiscal_address: null,
-      secret_reference: null,
-      legal_status: 'sin_configurar',
-      last_checked_at: null,
-      updated_at: new Date().toISOString(),
-    }
-  );
+      environment: posInteg.hka_environment ?? 'sandbox',
+      enabled: posInteg.hka_enabled ?? false,
+      company_rif: posInteg.hka_company_rif ?? null,
+      company_legal_name: posInteg.hka_company_legal_name ?? null,
+      fiscal_address: posInteg.hka_fiscal_address ?? null,
+      secret_reference: posInteg.hka_secret_reference ?? null,
+      hka_user: posInteg.hka_user ?? null,
+      hka_password: posInteg.hka_password ?? null,
+      legal_status: posInteg.hka_status ?? 'sin_configurar',
+      last_checked_at: posInteg.hka_last_checked_at ?? null,
+      updated_at: posInteg.updated_at,
+    };
+  }
+
+  return {
+    id: '',
+    tenant_id: tenantId,
+    provider: 'HKA',
+    environment: 'sandbox',
+    enabled: false,
+    company_rif: null,
+    company_legal_name: null,
+    fiscal_address: null,
+    secret_reference: null,
+    legal_status: 'sin_configurar',
+    last_checked_at: null,
+    updated_at: new Date().toISOString(),
+  };
 }
 
 async function saveFiscalRequest(
@@ -73,7 +93,11 @@ export async function GET(
   const auth = await authorizeTenantModuleApi(params.slug, 'pos');
   if (!auth.ok) return auth.response;
   const integration = await loadIntegration(getSupabaseServiceClient(), auth.access.tenantId);
-  return NextResponse.json({ ok: true, integration });
+  const sanitized = {
+    ...integration,
+    hka_password: integration.hka_password ? '••••••••' : null,
+  };
+  return NextResponse.json({ ok: true, integration: sanitized });
 }
 
 export async function POST(
@@ -102,23 +126,25 @@ export async function POST(
         { status: 400 },
       );
     const environment = body.environment === 'production' ? 'production' : 'sandbox';
+    const upsertData: Record<string, any> = {
+      tenant_id: tenantId,
+      provider: 'HKA',
+      environment,
+      enabled: Boolean(body.enabled),
+      company_rif: body.company_rif ? String(body.company_rif).trim().slice(0, 20) : null,
+      company_legal_name: body.company_legal_name ? String(body.company_legal_name).trim().slice(0, 200) : null,
+      fiscal_address: body.fiscal_address ? String(body.fiscal_address).trim().slice(0, 500) : null,
+      secret_reference: ref,
+      legal_status: 'sin_configurar',
+      updated_at: new Date().toISOString(),
+    };
+    if (body.hka_user !== undefined) upsertData.hka_user = body.hka_user ? String(body.hka_user).trim() : null;
+    if (body.hka_password && typeof body.hka_password === 'string' && !body.hka_password.includes('••••')) {
+      upsertData.hka_password = String(body.hka_password).trim();
+    }
     const { data, error } = await service
       .from('pos_fiscal_integrations')
-      .upsert(
-        {
-          tenant_id: tenantId,
-          provider: 'HKA',
-          environment,
-          enabled: Boolean(body.enabled),
-          company_rif: body.company_rif ? String(body.company_rif).trim().slice(0, 20) : null,
-          company_legal_name: body.company_legal_name ? String(body.company_legal_name).trim().slice(0, 200) : null,
-          fiscal_address: body.fiscal_address ? String(body.fiscal_address).trim().slice(0, 500) : null,
-          secret_reference: ref,
-          legal_status: 'sin_configurar',
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'tenant_id' },
-      )
+      .upsert(upsertData, { onConflict: 'tenant_id' })
       .select('*')
       .single();
     if (error || !data) return NextResponse.json({ ok: false, error: 'No se pudo guardar la configuración fiscal.' }, { status: 500 });

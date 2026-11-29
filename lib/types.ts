@@ -471,8 +471,36 @@ export interface PosFiscalIntegration {
   company_legal_name: string | null;
   fiscal_address: string | null;
   secret_reference: string | null;
+  hka_user?: string | null;
+  hka_password?: string | null;
   legal_status: 'sin_configurar' | 'sandbox_verificado' | 'productivo_activo';
   last_checked_at: string | null;
+  updated_at: string;
+}
+
+export interface PosIntegration {
+  id: string;
+  tenant_id: string;
+  hka_enabled: boolean;
+  hka_environment: 'sandbox' | 'production';
+  hka_user: string | null;
+  hka_password?: string | null;
+  hka_company_rif: string | null;
+  hka_company_legal_name: string | null;
+  hka_fiscal_address: string | null;
+  hka_secret_reference: string | null;
+  hka_status: 'sin_configurar' | 'sandbox_verificado' | 'productivo_activo' | 'error';
+  hka_last_checked_at: string | null;
+  cashea_enabled: boolean;
+  cashea_environment: 'sandbox' | 'production';
+  cashea_api_key?: string | null;
+  cashea_terminal_uuid: string | null;
+  cashea_store_id: string | null;
+  cashea_store_name: string | null;
+  cashea_min_amount: number;
+  cashea_status: 'sin_configurar' | 'conectado' | 'error';
+  cashea_last_checked_at: string | null;
+  created_at?: string;
   updated_at: string;
 }
 
