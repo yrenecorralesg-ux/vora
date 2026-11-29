@@ -88,6 +88,21 @@ export async function POST(req: Request, { params }: { params: { slug: string } 
       const res = await db.from('warehouse_categories').insert({ tenant_id: ctx.tenantId, name }).select('id').single();
       if (res.error || !res.data) return dbErrorResponse(res.error, 'No se pudo crear la categoría.');
       await auditWarehouse(ctx, 'category.create', 'warehouse_categories', res.data.id, { name });
+
+      // Sincronizar con POS si commerce.pos está activo
+      const { data: posFeature } = await db
+        .from('tenant_features')
+        .select('enabled, contracted')
+        .eq('tenant_id', ctx.tenantId)
+        .eq('feature_key', 'commerce.pos')
+        .maybeSingle();
+
+      if (posFeature?.enabled && posFeature?.contracted !== false) {
+        await db
+          .from('pos_categories')
+          .upsert({ tenant_id: ctx.tenantId, name }, { onConflict: 'tenant_id,name', ignoreDuplicates: true });
+      }
+
       return NextResponse.json({ id: res.data.id });
     }
 

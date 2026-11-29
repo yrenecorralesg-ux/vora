@@ -6,6 +6,7 @@ import type {
   PosRegister,
   PosShift,
   PosProduct,
+  PosCategory,
   PosCustomer,
   PosSale,
   PosSaleReturn,
@@ -189,6 +190,7 @@ interface PosContextType {
   branches: PosBranch[];
   registers: PosRegister[];
   products: PosProduct[];
+  categories: PosCategory[];
   customers: PosCustomer[];
   sales: PosSale[];
   returns: PosSaleReturn[];
@@ -306,6 +308,10 @@ interface PosContextType {
   isFuncActive: (funcKey: string) => boolean;
   reloadTenantFeatures: () => Promise<void>;
   reloadProducts: () => Promise<void>;
+  reloadCategories: () => Promise<void>;
+  createCategory: (name: string) => Promise<{ ok: boolean; category?: PosCategory; error?: string }>;
+  updateCategory: (id: string, name: string) => Promise<{ ok: boolean; category?: PosCategory; error?: string }>;
+  deleteCategory: (id: string) => Promise<{ ok: boolean; error?: string }>;
   reloadBranches: () => Promise<void>;
   reloadRegisters: () => Promise<void>;
   reloadCustomers: () => Promise<void>;
@@ -478,6 +484,7 @@ export function PosProvider({
   const [isWarehouseEnabled, setIsWarehouseEnabled] = useState<boolean>(false);
   const [stockPolicy, setStockPolicy] = useState<'warn_and_allow' | 'strict_block' | 'allow_unrestricted'>('strict_block');
   const [products, setProducts] = useState<PosProduct[]>([]);
+  const [categories, setCategories] = useState<PosCategory[]>([]);
   const [posFeatures, setPosFeatures] = useState<Record<string, boolean>>({
     pos_sales: true,
     pos_shifts: true,
@@ -546,6 +553,26 @@ export function PosProvider({
     return data;
   };
 
+  const putJson = async (path: string, body: unknown) => {
+    const res = await fetch(`${api}${path}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
+    return data;
+  };
+
+  const deleteJson = async (path: string) => {
+    const res = await fetch(`${api}${path}`, {
+      method: 'DELETE',
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
+    return data;
+  };
+
   // Ref de estado actual para persistir snapshot sin race conditions
   const latestStateRef = useRef({
     tenantId,
@@ -569,6 +596,7 @@ export function PosProvider({
     activeBranchId,
     activeRegisterId,
     products,
+    categories,
     customers,
     sales,
     returns,
@@ -600,6 +628,7 @@ export function PosProvider({
     activeBranchId,
     activeRegisterId,
     products,
+    categories,
     customers,
     sales,
     returns,
@@ -679,6 +708,55 @@ export function PosProvider({
       if (data.stock_policy) setStockPolicy(data.stock_policy);
     } catch (err) {
       console.warn('[pos-context] reloadProducts error:', err);
+    }
+  };
+
+  const reloadCategories = async () => {
+    try {
+      const data = await getJson('/categories');
+      const list: PosCategory[] = Array.isArray(data.categories) ? data.categories : [];
+      setCategories(list);
+    } catch (err) {
+      console.warn('[pos-context] reloadCategories error:', err);
+    }
+  };
+
+  const createCategory = async (name: string): Promise<{ ok: boolean; category?: PosCategory; error?: string }> => {
+    try {
+      const res = await postJson('/categories', { name });
+      if (!res.ok) {
+        return { ok: false, error: res.error || 'Error al crear la categoría' };
+      }
+      await reloadCategories();
+      return { ok: true, category: res.category };
+    } catch (err: any) {
+      return { ok: false, error: err.message || 'Error al crear la categoría' };
+    }
+  };
+
+  const updateCategory = async (id: string, name: string): Promise<{ ok: boolean; category?: PosCategory; error?: string }> => {
+    try {
+      const res = await putJson(`/categories/${id}`, { name });
+      if (!res.ok) {
+        return { ok: false, error: res.error || 'Error al actualizar la categoría' };
+      }
+      await Promise.all([reloadCategories(), reloadProducts()]);
+      return { ok: true, category: res.category };
+    } catch (err: any) {
+      return { ok: false, error: err.message || 'Error al actualizar la categoría' };
+    }
+  };
+
+  const deleteCategory = async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await deleteJson(`/categories/${id}`);
+      if (!res.ok) {
+        return { ok: false, error: res.error || 'Error al eliminar la categoría' };
+      }
+      await reloadCategories();
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err.message || 'Error al eliminar la categoría' };
     }
   };
 
@@ -900,6 +978,7 @@ export function PosProvider({
           reloadTenantFeatures(),
           reloadSettings(),
           reloadProducts(),
+          reloadCategories(),
           reloadBranches(),
           reloadRegisters(),
           reloadCustomers(),
@@ -936,6 +1015,7 @@ export function PosProvider({
   }, [
     persistSnapshotNow,
     products,
+    categories,
     customers,
     sales,
     returns,
@@ -2530,7 +2610,12 @@ export function PosProvider({
         addRegister,
         addCustomer,
         products,
+        categories,
         reloadProducts,
+        reloadCategories,
+        createCategory,
+        updateCategory,
+        deleteCategory,
         reloadBranches,
         reloadRegisters,
         reloadCustomers,

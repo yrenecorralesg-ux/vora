@@ -1,0 +1,29 @@
+VORA POS - QUE FUNCIONA OFFLINE Y QUE NO
+
+REQUISITO PREVIO
+- Iniciar sesion al menos 1 vez con internet para guardar cache, catalogo y PINes offline.
+
+SI FUNCIONA OFFLINE (se guarda local y se sincroniza al volver la red)
+- Abrir o recargar el POS y la app de escritorio VORA Desktop (desde el ultimo POS visitado).
+- Bloquear caja, cambiar de operador y desbloquear con PIN personal (4 a 8 digitos).
+- Abrir y cerrar turnos de caja (arqueo ciego, Corte X y Corte Z local).
+- Movimientos de caja (ingresos, ajustes y retiros con PIN de supervisor).
+- Ventas y cobros en Efectivo (USD/VES), Pago Movil P2P manual (referencia), Tarjeta manual (aprobacion), Credito/CxC y Billetera Digital.
+- Descuentos superiores al limite del cajero autorizados con PIN de supervisor.
+- Registro de clientes nuevos y asignacion en ventas/credito.
+- Tickets pausados (Multiticket), conservados incluso si se recarga la app.
+- Devoluciones y anulaciones (con PIN de supervisor).
+- Abonos a cuentas por cobrar (CxC).
+- Comandas KDS y Pantalla del Cliente (Monitor 2).
+- Impresion termica/PDF local, apertura de gaveta y descarga de Libro de Ventas CSV.
+- Cola automatica de sincronizacion y gestion de operaciones pendientes o rechazadas.
+
+NO FUNCIONA OFFLINE (requiere conexion a internet)
+- Primer inicio de sesion con correo y clave (o volver a entrar tras usar "Cerrar sesion").
+- Crear o desactivar usuarios, cambiar contrasenas y crear o modificar PINes.
+- Actualizar tasa BCV automatica desde API externa (usa la ultima tasa guardada).
+- Cobros en linea en tiempo real: Pago Movil C2P (token OTP) y ordenes Cashea.
+- Emision fiscal en vivo con The Factory HKA / SENIAT.
+- Alta express de productos nuevos y modulo Warehouse (inventario, transferencias, ajustes).
+- Control de stock simultaneo entre varias cajas (si otra caja vendio la ultima unidad, la sincronizacion rechaza esa venta en modo estricto).
+- Panel Super Admin (VORA Core), configuracion de empresa/planes y modulos CRM.

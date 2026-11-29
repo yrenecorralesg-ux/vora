@@ -64,6 +64,8 @@ export function PosView0304SaleCart() {
     reloadProducts,
     tenantBranding,
     isWarehouseEnabled,
+    categories,
+    createCategory,
   } = usePos();
 
   const canCreateProduct = (catalogSource === 'warehouse' && isWarehouseEnabled)
@@ -114,6 +116,31 @@ export function PosView0304SaleCart() {
       setScaleDisconnect(() => conn.disconnect);
       showNotification('Báscula conectada', 'Lectura de peso en vivo activa por puerto serie USB.', 'success');
     }
+  };
+
+  // Modal Nueva Categoría
+  const [showNewCategoryModal, setShowNewCategoryModal] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) return;
+    setSavingCategory(true);
+    setCategoryError(null);
+    const res = await createCategory(trimmed);
+    setSavingCategory(false);
+    if (!res.ok) {
+      setCategoryError(res.error || 'No se pudo crear la categoría');
+      return;
+    }
+    showNotification('Categoría creada', `La categoría "${trimmed}" está lista.`, 'success');
+    setSelectedCategory(trimmed);
+    setNewProdCategory(trimmed);
+    setNewCategoryName('');
+    setShowNewCategoryModal(false);
   };
 
   // Modal Alta Rápida de Producto (Inventario / Warehouse)
@@ -199,19 +226,28 @@ export function PosView0304SaleCart() {
     return null;
   }, [cart, promotions, isFuncActive]);
 
-  const categories = [
-    'Todas las categorías',
-    'Ropa',
-    'Calzado',
-    'Accesorios',
-    'Perfumería',
-    'Hogar',
-    'Servicios',
-  ];
+  const canManageCategories =
+    activeUser?.role === 'tenant_admin' ||
+    activeUser?.role === 'pos_store_admin' ||
+    activeUser?.role === 'pos_supervisor' ||
+    can('pos.settings.manage');
+
+  const displayCategories = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const c of categories) {
+      if (c.name && c.name.trim()) set.add(c.name.trim());
+    }
+    for (const p of products) {
+      if (p.category && p.category.trim()) set.add(p.category.trim());
+    }
+    const sorted = Array.from(set).sort((a, b) => a.localeCompare(b));
+    return ['Todas las categorías', ...sorted];
+  }, [categories, products]);
 
   const filteredProducts = products.filter((p) => {
     const matchesCategory =
-      selectedCategory === 'Todas las categorías' || p.category.toLowerCase() === selectedCategory.toLowerCase();
+      selectedCategory === 'Todas las categorías' ||
+      (p.category && p.category.toLowerCase() === selectedCategory.toLowerCase());
     const q = searchQuery.toLowerCase().trim();
     const matchesQuery =
       !q ||
@@ -385,9 +421,21 @@ export function PosView0304SaleCart() {
 
           {/* Pastillas de Categorías Redondeadas */}
           <div className="space-y-2">
-            <span className="text-xs font-bold text-[#111827]">Categorías</span>
-            <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
-              {categories.map((cat) => {
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#111827]">Categorías</span>
+              {canManageCategories && (
+                <button
+                  type="button"
+                  onClick={() => setShowNewCategoryModal(true)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#144D37] hover:underline"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Nueva categoría</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+              {displayCategories.map((cat) => {
                 const isSelected = selectedCategory === cat;
                 return (
                   <button
@@ -403,6 +451,17 @@ export function PosView0304SaleCart() {
                   </button>
                 );
               })}
+              {canManageCategories && (
+                <button
+                  type="button"
+                  onClick={() => setShowNewCategoryModal(true)}
+                  title="Crear nueva categoría"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[#144D37]/40 bg-[#144D37]/5 px-3 py-1.5 text-xs font-semibold text-[#144D37] hover:bg-[#144D37]/10 transition-all shrink-0"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Añadir</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1238,16 +1297,36 @@ export function PosView0304SaleCart() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#111827]">
-                    Categoría
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Ej: Accesorios, Repuestos"
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-[#111827]">
+                      Categoría *
+                    </label>
+                    {canManageCategories && (
+                      <button
+                        type="button"
+                        onClick={() => setShowNewCategoryModal(true)}
+                        className="text-[10px] font-semibold text-[#144D37] hover:underline"
+                      >
+                        + Nueva
+                      </button>
+                    )}
+                  </div>
+                  <select
                     value={newProdCategory}
                     onChange={(e) => setNewProdCategory(e.target.value)}
-                    className="mt-1 w-full rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-2.5 text-xs font-medium text-[#111827] focus:border-[#1E6B4E] focus:outline-none"
-                  />
+                    className="mt-1 w-full rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-2.5 text-xs font-semibold text-[#111827] focus:border-[#1E6B4E] focus:outline-none"
+                  >
+                    {displayCategories
+                      .filter((c) => c !== 'Todas las categorías')
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    {displayCategories.filter((c) => c !== 'Todas las categorías').length === 0 && (
+                      <option value="General">General</option>
+                    )}
+                  </select>
                 </div>
                 <div className="flex flex-col justify-end">
                   <label className="flex items-center gap-2 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-2.5 text-xs font-semibold text-[#111827] cursor-pointer hover:bg-white">
@@ -1294,6 +1373,81 @@ export function PosView0304SaleCart() {
                   style={{ backgroundColor: tenantBranding?.primaryColor || '#144D37' }}
                 >
                   {creatingProduct ? 'Guardando en almacén...' : 'Crear y agregar a la venta'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Nueva Categoría */}
+      {showNewCategoryModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-sm rounded-3xl border border-[#DCE3DF] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#E5E9E7] pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#111827]">
+                  Nueva Categoría
+                </h3>
+                <p className="text-xs text-[#52635A]">
+                  {isWarehouseEnabled
+                    ? 'Se sincronizará automáticamente con Warehouse.'
+                    : 'Organiza los productos en el catálogo de tu POS.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewCategoryModal(false);
+                  setCategoryError(null);
+                }}
+                className="rounded-full p-1 text-[#52635A] hover:bg-[#F6F5F0]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {categoryError && (
+              <div className="mt-3 flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+                <span>{categoryError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleCreateCategory} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#111827]">
+                  Nombre de la Categoría *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="Ej: Bebidas, Ropa, Electrónica"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  className="mt-1 w-full rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-2.5 text-xs font-semibold text-[#111827] focus:border-[#1E6B4E] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E5E9E7]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNewCategoryModal(false);
+                    setCategoryError(null);
+                  }}
+                  disabled={savingCategory}
+                  className="rounded-2xl border border-[#DCE3DF] bg-white px-4 py-2 text-xs font-bold text-[#111827] hover:bg-[#F6F5F0]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCategory || !newCategoryName.trim()}
+                  className="flex items-center gap-2 rounded-2xl px-5 py-2 text-xs font-bold text-white shadow-md hover:opacity-90 disabled:opacity-50"
+                  style={{ backgroundColor: tenantBranding?.primaryColor || '#144D37' }}
+                >
+                  {savingCategory ? 'Creando...' : 'Crear Categoría'}
                 </button>
               </div>
             </form>

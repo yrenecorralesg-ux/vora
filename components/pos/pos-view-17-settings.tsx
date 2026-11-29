@@ -15,6 +15,9 @@ import {
   Lock,
   ShieldAlert,
   Smartphone,
+  Edit2,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { usePos } from './pos-context';
 import { VE_BANKS, findVeBankName, validatePagoMovilConfig } from '@/lib/pos-pago-movil';
@@ -44,6 +47,11 @@ export function PosView17Settings() {
     reloadStaff,
     activeTenantSlug,
     tenantName,
+    categories,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    isWarehouseEnabled,
   } = usePos();
 
   const ROLE_LABELS: Record<string, string> = {
@@ -131,6 +139,63 @@ export function PosView17Settings() {
   const [newRegName, setNewRegName] = useState('');
   const [targetBranchId, setTargetBranchId] = useState(activeBranch.id);
   const [showNewRegForm, setShowNewRegForm] = useState(false);
+
+  // Categorías de Productos
+  const [showNewCatForm, setShowNewCatForm] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [creatingCat, setCreatingCat] = useState(false);
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = useState('');
+  const [updatingCat, setUpdatingCat] = useState(false);
+  const [deletingCatId, setDeletingCatId] = useState<string | null>(null);
+  const [catError, setCatError] = useState<string | null>(null);
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCatName.trim();
+    if (!trimmed) return;
+    setCreatingCat(true);
+    setCatError(null);
+    const res = await createCategory(trimmed);
+    setCreatingCat(false);
+    if (!res.ok) {
+      setCatError(res.error || 'No se pudo crear la categoría.');
+      return;
+    }
+    showNotification('Categoría creada', `Categoría "${trimmed}" registrada.`, 'success');
+    setNewCatName('');
+    setShowNewCatForm(false);
+  };
+
+  const handleUpdateCategory = async (id: string) => {
+    const trimmed = editingCatName.trim();
+    if (!trimmed) return;
+    setUpdatingCat(true);
+    setCatError(null);
+    const res = await updateCategory(id, trimmed);
+    setUpdatingCat(false);
+    if (!res.ok) {
+      setCatError(res.error || 'No se pudo actualizar la categoría.');
+      return;
+    }
+    showNotification('Categoría actualizada', 'Nombre actualizado correctamente.', 'success');
+    setEditingCatId(null);
+    setEditingCatName('');
+  };
+
+  const handleDeleteCategory = async (id: string, name: string) => {
+    if (!confirm(`¿Eliminar la categoría "${name}"?`)) return;
+    setDeletingCatId(id);
+    setCatError(null);
+    const res = await deleteCategory(id);
+    setDeletingCatId(null);
+    if (!res.ok) {
+      setCatError(res.error || 'No se pudo eliminar la categoría.');
+      showNotification('Error al eliminar', res.error || 'No se pudo eliminar la categoría.', 'critical');
+      return;
+    }
+    showNotification('Categoría eliminada', `Categoría "${name}" eliminada.`, 'success');
+  };
 
   const isStoreAdminOrSuper =
     activeUser.role === 'pos_store_admin' ||
@@ -733,6 +798,165 @@ export function PosView17Settings() {
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Card Categorías de Productos */}
+          <div className="rounded-3xl border border-[#DCE3DF] bg-white p-6 shadow-sm">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E5E9E7]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-bold text-[#111827]">Categorías de productos</h2>
+                  {isWarehouseEnabled && (
+                    <span className="rounded-full bg-[#E0F2FE] px-2 py-0.5 text-[9px] font-bold text-[#0369A1]">
+                      Sincronizado con Warehouse
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10px] text-[#52635A]">
+                  Organiza y clasifica los artículos para el catálogo y la venta
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewCatForm(!showNewCatForm);
+                  setCatError(null);
+                }}
+                className="rounded-xl border border-[#DCE3DF] bg-[#F6F5F0] px-3 py-1 text-xs font-bold text-[#111827] hover:bg-[#DCE3DF] transition"
+              >
+                + Nueva categoría
+              </button>
+            </div>
+
+            {catError && (
+              <div className="mt-3 flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+                <span>{catError}</span>
+              </div>
+            )}
+
+            {showNewCatForm && (
+              <form onSubmit={handleCreateCategory} className="mt-4 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-4 text-xs space-y-2">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#111827]">
+                  Nombre de la categoría *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="Ej: Calzado, Ropa, Perfumería, Hogar..."
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  className="w-full rounded-xl border border-[#DCE3DF] bg-white p-2 font-semibold text-[#111827] focus:border-[#1E6B4E] focus:outline-none"
+                />
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNewCatForm(false);
+                      setCatError(null);
+                    }}
+                    disabled={creatingCat}
+                    className="rounded-xl border border-[#DCE3DF] bg-white px-3 py-1.5 text-xs font-bold text-[#111827] hover:bg-[#F6F5F0]"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingCat || !newCatName.trim()}
+                    className="rounded-xl bg-[#1E6B4E] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#16523B] disabled:opacity-50"
+                  >
+                    {creatingCat ? 'Guardando...' : 'Crear categoría'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="mt-4 space-y-2 max-h-72 overflow-y-auto pr-1">
+              {categories.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#DCE3DF] p-6 text-center text-xs text-[#52635A]">
+                  No hay categorías registradas. Haz clic en "+ Nueva categoría" para agregar una.
+                </div>
+              ) : (
+                categories.map((c) => {
+                  const isEditing = editingCatId === c.id;
+                  const count = c.product_count ?? 0;
+                  return (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between rounded-2xl border border-[#E5E9E7] bg-[#FDFDFD] p-3 text-xs hover:border-[#1E6B4E]/30 transition"
+                    >
+                      {isEditing ? (
+                        <div className="flex flex-1 items-center gap-2 mr-2">
+                          <input
+                            type="text"
+                            value={editingCatName}
+                            onChange={(e) => setEditingCatName(e.target.value)}
+                            className="flex-1 rounded-xl border border-[#1E6B4E] bg-white p-1.5 text-xs font-semibold text-[#111827] focus:outline-none"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateCategory(c.id)}
+                            disabled={updatingCat || !editingCatName.trim()}
+                            className="rounded-lg bg-[#1E6B4E] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#16523B] disabled:opacity-50"
+                          >
+                            {updatingCat ? '...' : 'Guardar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCatId(null);
+                              setEditingCatName('');
+                            }}
+                            className="rounded-lg border border-[#DCE3DF] bg-white px-2 py-1 text-[11px] text-[#52635A] hover:bg-[#F6F5F0]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div>
+                          <span className="font-bold text-[#111827] block">{c.name}</span>
+                          <span className="text-[10px] text-[#52635A]">
+                            {count} {count === 1 ? 'producto vinculado' : 'productos vinculados'}
+                          </span>
+                        </div>
+                      )}
+
+                      {!isEditing && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCatId(c.id);
+                              setEditingCatName(c.name);
+                              setCatError(null);
+                            }}
+                            title="Renombrar categoría"
+                            className="rounded-lg p-1.5 text-[#52635A] hover:bg-[#F6F5F0] hover:text-[#111827] transition"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCategory(c.id, c.name)}
+                            disabled={deletingCatId === c.id}
+                            title={count > 0 ? 'No se puede eliminar: tiene productos asociados' : 'Eliminar categoría'}
+                            className={`rounded-lg p-1.5 transition ${
+                              count > 0
+                                ? 'text-slate-300 cursor-not-allowed'
+                                : 'text-red-500 hover:bg-red-50'
+                            }`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

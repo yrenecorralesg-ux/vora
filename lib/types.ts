@@ -247,6 +247,14 @@ export interface PosCashMovement {
   created_at: string;
 }
 
+export interface PosCategory {
+  id: string;
+  name: string;
+  product_count?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface PosProduct {
   id: string;
   tenant_id: string;
