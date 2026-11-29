@@ -39,6 +39,8 @@ export function PosView16Reports() {
     activeTenantSlug,
     activeUser,
     activeRegister,
+    products,
+    staffUsers,
   } = usePos();
 
   // Pestaña activa (Diagrama §8: Ventas, Turnos/Cierres, Cajeros/Cajas)
@@ -54,62 +56,176 @@ export function PosView16Reports() {
   const [selectedPoint, setSelectedPoint] = useState<number | null>(4); // Default 16:00
   const [activeSegment, setActiveSegment] = useState<string | null>(null);
 
-  // Filtrado de Ventas
+  // Filtrado de Ventas según Sede y Rango de Fecha
   const filteredSales = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const todayEnd = todayStart + 86400000;
+    const yesterdayStart = todayStart - 86400000;
+    const yesterdayEnd = todayStart;
+    const weekStart = todayStart - 7 * 86400000;
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
     return sales.filter((s) => {
       const matchesBranch = selectedBranchId === 'all' || s.branch_id === selectedBranchId;
       const isConfirmed = s.commercial_status === 'confirmada' || s.commercial_status === 'parcialmente_devuelta';
-      return matchesBranch && isConfirmed;
-    });
-  }, [sales, selectedBranchId]);
+      if (!matchesBranch || !isConfirmed) return false;
 
-  // Cálculos de Métricas
+      const saleTime = new Date(s.confirmed_at || s.created_at).getTime();
+      if (isNaN(saleTime)) return true;
+
+      if (dateRangePreset === 'today') {
+        return saleTime >= todayStart && saleTime < todayEnd;
+      }
+      if (dateRangePreset === 'yesterday') {
+        return saleTime >= yesterdayStart && saleTime < yesterdayEnd;
+      }
+      if (dateRangePreset === 'week') {
+        return saleTime >= weekStart && saleTime < todayEnd;
+      }
+      if (dateRangePreset === 'month') {
+        return saleTime >= monthStart && saleTime < todayEnd;
+      }
+      return true; // 'custom' o histórico completo
+    });
+  }, [sales, selectedBranchId, dateRangePreset]);
+
+  // Ventas del período anterior para comparativa
+  const previousPeriodSales = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const yesterdayStart = todayStart - 86400000;
+    const yesterdayEnd = todayStart;
+    const dayBeforeYesterdayStart = yesterdayStart - 86400000;
+    const prevWeekStart = todayStart - 14 * 86400000;
+    const prevWeekEnd = todayStart - 7 * 86400000;
+    const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+    const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+    return sales.filter((s) => {
+      const matchesBranch = selectedBranchId === 'all' || s.branch_id === selectedBranchId;
+      const isConfirmed = s.commercial_status === 'confirmada' || s.commercial_status === 'parcialmente_devuelta';
+      if (!matchesBranch || !isConfirmed) return false;
+
+      const saleTime = new Date(s.confirmed_at || s.created_at).getTime();
+      if (isNaN(saleTime)) return false;
+
+      if (dateRangePreset === 'today') {
+        return saleTime >= yesterdayStart && saleTime < yesterdayEnd;
+      }
+      if (dateRangePreset === 'yesterday') {
+        return saleTime >= dayBeforeYesterdayStart && saleTime < yesterdayStart;
+      }
+      if (dateRangePreset === 'week') {
+        return saleTime >= prevWeekStart && saleTime < prevWeekEnd;
+      }
+      if (dateRangePreset === 'month') {
+        return saleTime >= prevMonthStart && saleTime < prevMonthEnd;
+      }
+      return false;
+    });
+  }, [sales, selectedBranchId, dateRangePreset]);
+
+  // Cálculos de Métricas Reales (Sin fallback mock)
   const totalSalesUsd = useMemo(() => {
-    const raw = filteredSales.reduce((sum, s) => sum + s.total_usd, 0);
-    return raw > 0 ? raw : 1250.0; // Fallback con datos demo realistas del mockup ($ 1.250.000 COP/VES equivalent)
+    return filteredSales.reduce((sum, s) => sum + s.total_usd, 0);
   }, [filteredSales]);
 
   const totalSalesVes = totalSalesUsd * exchangeRate;
-  const salesCount = filteredSales.length > 0 ? filteredSales.length : 12;
-  const averageTicketUsd = totalSalesUsd / salesCount;
+  const salesCount = filteredSales.length;
+  const averageTicketUsd = salesCount > 0 ? totalSalesUsd / salesCount : 0;
   const averageTicketVes = averageTicketUsd * exchangeRate;
 
   const totalUnitsSold = useMemo(() => {
-    const units = filteredSales
+    return filteredSales
       .flatMap((s) => s.lines ?? [])
       .filter((l) => !l.is_service)
-      .reduce((sum, l) => sum + (l.quantity - l.returned_quantity), 0);
-    return units > 0 ? units : 34;
+      .reduce((sum, l) => sum + (l.quantity - (l.returned_quantity || 0)), 0);
   }, [filteredSales]);
 
-  // Datos para Gráfica de Ventas por Hora
+  // Comparativas porcentuales vs período anterior
+  const prevMetrics = useMemo(() => {
+    const prevTotalUsd = previousPeriodSales.reduce((sum, s) => sum + s.total_usd, 0);
+    const prevCount = previousPeriodSales.length;
+    const prevAvgTicket = prevCount > 0 ? prevTotalUsd / prevCount : 0;
+    const prevUnits = previousPeriodSales
+      .flatMap((s) => s.lines ?? [])
+      .filter((l) => !l.is_service)
+      .reduce((sum, l) => sum + (l.quantity - (l.returned_quantity || 0)), 0);
+
+    const calcPct = (curr: number, prev: number) => {
+      if (prev === 0) return curr > 0 ? 100 : 0;
+      return Math.round(((curr - prev) / prev) * 100);
+    };
+
+    const label = dateRangePreset === 'today' ? 'vs. ayer' : 'vs. período anterior';
+
+    return {
+      salesPct: calcPct(totalSalesUsd, prevTotalUsd),
+      countPct: calcPct(salesCount, prevCount),
+      ticketPct: calcPct(averageTicketUsd, prevAvgTicket),
+      unitsPct: calcPct(totalUnitsSold, prevUnits),
+      label,
+    };
+  }, [previousPeriodSales, totalSalesUsd, salesCount, averageTicketUsd, totalUnitsSold, dateRangePreset]);
+
+  // Datos para Gráfica de Ventas por Hora (Generado de ventas reales)
   const hourlyData = useMemo(() => {
-    return [
-      { hour: '8:00', amountUsd: 65.0, count: 2 },
-      { hour: '10:00', amountUsd: 125.0, count: 4 },
-      { hour: '12:00', amountUsd: 155.0, count: 5 },
-      { hour: '14:00', amountUsd: 230.0, count: 7 },
-      { hour: '16:00', amountUsd: 295.0, count: 9 }, // Pico de ventas
-      { hour: '18:00', amountUsd: 240.0, count: 6 },
-      { hour: '20:00', amountUsd: 110.0, count: 3 },
+    const buckets = [
+      { hour: '8:00', amountUsd: 0, count: 0 },
+      { hour: '10:00', amountUsd: 0, count: 0 },
+      { hour: '12:00', amountUsd: 0, count: 0 },
+      { hour: '14:00', amountUsd: 0, count: 0 },
+      { hour: '16:00', amountUsd: 0, count: 0 },
+      { hour: '18:00', amountUsd: 0, count: 0 },
+      { hour: '20:00', amountUsd: 0, count: 0 },
     ];
-  }, []);
+
+    for (const s of filteredSales) {
+      const d = new Date(s.confirmed_at || s.created_at);
+      if (isNaN(d.getTime())) continue;
+      const h = d.getHours();
+      let bucketIdx = 0;
+      if (h < 9) bucketIdx = 0;
+      else if (h < 11) bucketIdx = 1;
+      else if (h < 13) bucketIdx = 2;
+      else if (h < 15) bucketIdx = 3;
+      else if (h < 17) bucketIdx = 4;
+      else if (h < 19) bucketIdx = 5;
+      else bucketIdx = 6;
+
+      buckets[bucketIdx].amountUsd += s.total_usd || 0;
+      buckets[bucketIdx].count += 1;
+    }
+
+    return buckets;
+  }, [filteredSales]);
+
+  const maxAmount = useMemo(() => {
+    const max = Math.max(...hourlyData.map((d) => d.amountUsd), 0);
+    return max > 0 ? max * 1.15 : 100;
+  }, [hourlyData]);
+
+  const peakHour = useMemo(() => {
+    const withSales = hourlyData.filter((d) => d.amountUsd > 0);
+    if (!withSales.length) return null;
+    return withSales.reduce((max, d) => (d.amountUsd > max.amountUsd ? d : max), withSales[0]);
+  }, [hourlyData]);
 
   // Coordenadas para el SVG de curva suave
   const chartWidth = 520;
   const chartHeight = 180;
   const paddingX = 40;
   const paddingY = 25;
-  const maxAmount = 350.0;
 
   const points = useMemo(() => {
     const stepX = (chartWidth - paddingX * 2) / (hourlyData.length - 1);
     return hourlyData.map((d, index) => {
       const x = paddingX + index * stepX;
-      const y = chartHeight - paddingY - (d.amountUsd / maxAmount) * (chartHeight - paddingY * 2);
+      const y = chartHeight - paddingY - (d.amountUsd / (maxAmount || 1)) * (chartHeight - paddingY * 2);
       return { ...d, x, y };
     });
-  }, [hourlyData]);
+  }, [hourlyData, maxAmount]);
 
   // Generador de curva Bézier cúbica suave
   const pathD = useMemo(() => {
@@ -133,27 +249,102 @@ export function PosView16Reports() {
     return `${pathD} L ${points[points.length - 1].x} ${bottomY} L ${points[0].x} ${bottomY} Z`;
   }, [pathD, points]);
 
-  // Datos para Gráfica de Métodos de Pago (Torta / Donut)
+  // Datos para Gráfica de Métodos de Pago (Torta / Donut desde pagos reales)
   const paymentMethodsData = useMemo(() => {
-    return [
-      { id: 'pago_movil', label: 'Pago Móvil', percentage: 50, color: '#144D37', amountUsd: totalSalesUsd * 0.50 },
-      { id: 'efectivo', label: 'Efectivo', percentage: 28, color: '#607D3B', amountUsd: totalSalesUsd * 0.28 },
-      { id: 'tarjeta', label: 'Tarjeta', percentage: 16, color: '#C97857', amountUsd: totalSalesUsd * 0.16 },
-      { id: 'transferencia', label: 'Transferencia', percentage: 6, color: '#73A580', amountUsd: totalSalesUsd * 0.06 },
-    ];
-  }, [totalSalesUsd]);
+    const METHOD_META: Record<string, { label: string; color: string }> = {
+      pago_movil: { label: 'Pago Móvil', color: '#144D37' },
+      efectivo: { label: 'Efectivo', color: '#607D3B' },
+      tarjeta: { label: 'Tarjeta', color: '#C97857' },
+      cashea: { label: 'Cashea', color: '#3B82F6' },
+      transferencia: { label: 'Transferencia', color: '#73A580' },
+      otro: { label: 'Otro', color: '#94A3B8' },
+    };
+
+    const methodTotals: Record<string, number> = {};
+    let grandTotal = 0;
+
+    for (const sale of filteredSales) {
+      if (sale.payments && sale.payments.length > 0) {
+        for (const p of sale.payments) {
+          const m = p.method || 'otro';
+          const amt = p.amount_applied || 0;
+          methodTotals[m] = (methodTotals[m] || 0) + amt;
+          grandTotal += amt;
+        }
+      } else {
+        const m = 'efectivo';
+        const amt = sale.total_usd || 0;
+        methodTotals[m] = (methodTotals[m] || 0) + amt;
+        grandTotal += amt;
+      }
+    }
+
+    if (grandTotal <= 0) {
+      return [
+        { id: 'sin_ventas', label: 'Sin ventas', percentage: 100, color: '#DCE3DF', amountUsd: 0 },
+      ];
+    }
+
+    return Object.entries(methodTotals)
+      .map(([id, amountUsd]) => {
+        const meta = METHOD_META[id] || { label: id, color: '#6B7280' };
+        const percentage = Math.round((amountUsd / grandTotal) * 100);
+        return {
+          id,
+          label: meta.label,
+          percentage,
+          color: meta.color,
+          amountUsd,
+        };
+      })
+      .sort((a, b) => b.amountUsd - a.amountUsd);
+  }, [filteredSales]);
+
+  const predominantMethod = useMemo(() => {
+    if (!filteredSales.length || paymentMethodsData[0]?.id === 'sin_ventas') return 'Sin datos';
+    const top = paymentMethodsData[0];
+    return `${top.label} (${top.percentage}%)`;
+  }, [filteredSales, paymentMethodsData]);
 
   // Parámetros Donut SVG (radio 48, circunferencia 301.59)
   const radius = 48;
   const circumference = 2 * Math.PI * radius;
 
-  // Top Productos Vendidos (Métrica útil)
-  const topProducts = [
-    { name: 'Camiseta Básica CMB-001', sku: 'CMB-001', units: 14, revenueUsd: 210.0, category: 'Ropa' },
-    { name: 'Pantalón Jean JE-032', sku: 'JE-032', units: 9, revenueUsd: 342.0, category: 'Ropa' },
-    { name: 'Gorra Urbana GOR-001', sku: 'GOR-001', units: 7, revenueUsd: 105.0, category: 'Accesorios' },
-    { name: 'Zapatos Deportivos ZAP-012', sku: 'ZAP-012', units: 4, revenueUsd: 220.0, category: 'Calzado' },
-  ];
+  // Top Productos Vendidos (Calculado de líneas de ventas reales)
+  const topProducts = useMemo(() => {
+    const prodMap = new Map<string, { name: string; sku: string; units: number; revenueUsd: number; category: string }>();
+
+    for (const sale of filteredSales) {
+      for (const line of sale.lines ?? []) {
+        const netQty = (line.quantity || 0) - (line.returned_quantity || 0);
+        if (netQty <= 0) continue;
+        const sku = line.sku_snapshot || (line as any).sku || '';
+        const name = line.name_snapshot || (line as any).name || 'Artículo';
+        const key = sku || line.product_id || name;
+        const existing = prodMap.get(key);
+        const prod = products.find((p) => (sku && p.sku === sku) || (line.product_id && p.id === line.product_id));
+        const cat = prod?.category || 'General';
+        const lineRevenue = line.line_total_usd || ((line.unit_price_usd || 0) * netQty);
+
+        if (existing) {
+          existing.units += netQty;
+          existing.revenueUsd += lineRevenue;
+        } else {
+          prodMap.set(key, {
+            name,
+            sku,
+            units: netQty,
+            revenueUsd: lineRevenue,
+            category: cat,
+          });
+        }
+      }
+    }
+
+    return Array.from(prodMap.values())
+      .sort((a, b) => b.revenueUsd - a.revenueUsd)
+      .slice(0, 5);
+  }, [filteredSales, products]);
 
   // Exportación
   const handleExport = (format: 'csv' | 'json' | 'seniat') => {
@@ -256,10 +447,11 @@ export function PosView16Reports() {
                 onChange={(e) => setDateRangePreset(e.target.value as any)}
                 className="bg-transparent pr-4 outline-none cursor-pointer"
               >
-                <option value="today">12/10/2026 (Hoy)</option>
+                <option value="today">Hoy</option>
                 <option value="yesterday">Ayer</option>
                 <option value="week">Últimos 7 días</option>
                 <option value="month">Este mes</option>
+                <option value="custom">Histórico completo</option>
               </select>
             </div>
           </div>
@@ -430,8 +622,10 @@ export function PosView16Reports() {
               <p className="mt-2 text-2xl font-black text-[#111827]">
                 {formatCurrency(totalSalesUsd)}
               </p>
-              <div className="mt-2 flex items-center gap-1 text-xs font-bold text-[#1E6B4E]">
-                <span>↑ +12% vs. ayer</span>
+              <div className={`mt-2 flex items-center gap-1 text-xs font-bold ${
+                prevMetrics.salesPct >= 0 ? 'text-[#1E6B4E]' : 'text-red-600'
+              }`}>
+                <span>{prevMetrics.salesPct >= 0 ? `↑ +${prevMetrics.salesPct}%` : `↓ ${prevMetrics.salesPct}%`} {prevMetrics.label}</span>
               </div>
             </div>
 
@@ -441,8 +635,10 @@ export function PosView16Reports() {
               <p className="mt-2 text-2xl font-black text-[#111827]">
                 {salesCount}
               </p>
-              <div className="mt-2 flex items-center gap-1 text-xs font-bold text-[#1E6B4E]">
-                <span>↑ +4%</span>
+              <div className={`mt-2 flex items-center gap-1 text-xs font-bold ${
+                prevMetrics.countPct >= 0 ? 'text-[#1E6B4E]' : 'text-red-600'
+              }`}>
+                <span>{prevMetrics.countPct >= 0 ? `↑ +${prevMetrics.countPct}%` : `↓ ${prevMetrics.countPct}%`}</span>
               </div>
             </div>
 
@@ -452,8 +648,10 @@ export function PosView16Reports() {
               <p className="mt-2 text-2xl font-black text-[#111827]">
                 {formatCurrency(averageTicketUsd)}
               </p>
-              <div className="mt-2 flex items-center gap-1 text-xs font-bold text-[#52635A]">
-                <span>↑ +0%</span>
+              <div className={`mt-2 flex items-center gap-1 text-xs font-bold ${
+                prevMetrics.ticketPct >= 0 ? 'text-[#1E6B4E]' : 'text-red-600'
+              }`}>
+                <span>{prevMetrics.ticketPct >= 0 ? `↑ +${prevMetrics.ticketPct}%` : `↓ ${prevMetrics.ticketPct}%`}</span>
               </div>
             </div>
 
@@ -463,8 +661,10 @@ export function PosView16Reports() {
               <p className="mt-2 text-2xl font-black text-[#111827]">
                 {totalUnitsSold}
               </p>
-              <div className="mt-2 flex items-center gap-1 text-xs font-bold text-[#1E6B4E]">
-                <span>↑ +10%</span>
+              <div className={`mt-2 flex items-center gap-1 text-xs font-bold ${
+                prevMetrics.unitsPct >= 0 ? 'text-[#1E6B4E]' : 'text-red-600'
+              }`}>
+                <span>{prevMetrics.unitsPct >= 0 ? `↑ +${prevMetrics.unitsPct}%` : `↓ ${prevMetrics.unitsPct}%`}</span>
               </div>
             </div>
           </div>
@@ -476,9 +676,17 @@ export function PosView16Reports() {
               <div>
                 <div className="flex items-center justify-between">
                   <h2 className="text-base font-bold text-[#111827]">Ventas por hora</h2>
-                  {selectedPoint !== null && (
+                  {selectedPoint !== null && points[selectedPoint] && points[selectedPoint].amountUsd > 0 ? (
                     <span className="rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-bold text-[#14532D]">
                       {points[selectedPoint].hour} · {formatCurrency(points[selectedPoint].amountUsd)} ({points[selectedPoint].count} ventas)
+                    </span>
+                  ) : peakHour ? (
+                    <span className="rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-bold text-[#14532D]">
+                      Pico: {peakHour.hour} · {formatCurrency(peakHour.amountUsd)} ({peakHour.count} ventas)
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-[#F6F5F0] px-3 py-1 text-xs font-semibold text-[#52635A]">
+                      0 ventas
                     </span>
                   )}
                 </div>
@@ -498,8 +706,8 @@ export function PosView16Reports() {
                     </defs>
 
                     {/* Líneas Guía Horizontales */}
-                    {[0, 100, 200, 300].map((val) => {
-                      const y = chartHeight - paddingY - (val / maxAmount) * (chartHeight - paddingY * 2);
+                    {[0, Math.round(maxAmount * 0.33), Math.round(maxAmount * 0.66), Math.round(maxAmount)].map((val) => {
+                      const y = chartHeight - paddingY - (val / (maxAmount || 1)) * (chartHeight - paddingY * 2);
                       return (
                         <g key={val}>
                           <line
@@ -516,7 +724,7 @@ export function PosView16Reports() {
                             textAnchor="end"
                             className="text-[10px] fill-[#8F9B94] font-medium"
                           >
-                            {val === 0 ? '0' : `${val}k`}
+                            {val === 0 ? '$0' : `$${val.toLocaleString()}`}
                           </text>
                         </g>
                       );
@@ -582,7 +790,7 @@ export function PosView16Reports() {
               </div>
 
               <div className="mt-4 pt-3 border-t border-[#F0F2F1] flex items-center justify-between text-[11px] text-[#52635A]">
-                <span>Pico máximo: <strong>16:00 hrs</strong> (9 operaciones)</span>
+                <span>Pico máximo: <strong>{peakHour ? `${peakHour.hour} hrs (${peakHour.count} operaciones)` : 'Sin operaciones'}</strong></span>
                 <span>Rango horario: <strong>08:00 - 20:00</strong></span>
               </div>
             </div>
@@ -675,7 +883,7 @@ export function PosView16Reports() {
               </div>
 
               <div className="mt-4 pt-3 border-t border-[#F0F2F1] text-[11px] text-[#52635A] flex justify-between items-center">
-                <span>Método predominante: <strong className="text-[#144D37]">Pago Móvil (50%)</strong></span>
+                <span>Método predominante: <strong className="text-[#144D37]">{predominantMethod}</strong></span>
                 <span>Bimoneda: <strong>USD/VES</strong></span>
               </div>
             </div>
@@ -706,19 +914,27 @@ export function PosView16Reports() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F0F2F1]">
-                    {topProducts.map((p) => (
-                      <tr key={p.sku} className="hover:bg-[#F6F5F0]/60 transition">
-                        <td className="py-3">
-                          <span className="font-bold text-[#111827] block">{p.name}</span>
-                          <span className="text-[10px] text-[#52635A]">SKU: {p.sku}</span>
-                        </td>
-                        <td className="py-3 text-[#52635A]">{p.category}</td>
-                        <td className="py-3 text-center font-extrabold text-[#111827]">{p.units}</td>
-                        <td className="py-3 text-right font-black text-[#111827]">
-                          {formatCurrency(p.revenueUsd)}
+                    {topProducts.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-8 text-center text-xs text-[#52635A]">
+                          No hay productos vendidos en el período seleccionado.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      topProducts.map((p) => (
+                        <tr key={p.sku} className="hover:bg-[#F6F5F0]/60 transition">
+                          <td className="py-3">
+                            <span className="font-bold text-[#111827] block">{p.name}</span>
+                            <span className="text-[10px] text-[#52635A]">SKU: {p.sku}</span>
+                          </td>
+                          <td className="py-3 text-[#52635A]">{p.category}</td>
+                          <td className="py-3 text-center font-extrabold text-[#111827]">{p.units}</td>
+                          <td className="py-3 text-right font-black text-[#111827]">
+                            {formatCurrency(p.revenueUsd)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -972,35 +1188,30 @@ export function PosView16Reports() {
               Rendimiento y Auditoría por Usuario Operativo (Diagrama §8)
             </h3>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {[
-                {
-                  id: 'u0000000-0000-0000-0000-000000000001',
-                  name: 'María Contreras',
-                  role: 'Cajera Principal',
-                  salesCount: 0,
-                  revenueUsd: 0.0,
-                  discrepanciesUsd: 0.0,
-                  badgeColor: 'bg-emerald-50 border-emerald-200 text-emerald-800',
-                },
-                {
-                  id: 'u0000000-0000-0000-0000-000000000002',
-                  name: 'Carlos Rodríguez',
-                  role: 'Cajero / Supervisor',
-                  salesCount: 0,
-                  revenueUsd: 0.0,
-                  discrepanciesUsd: 0.0,
-                  badgeColor: 'bg-blue-50 border-blue-200 text-blue-800',
-                },
-                {
-                  id: 'u0000000-0000-0000-0000-000000000003',
-                  name: 'Admin General',
-                  role: 'Administrador de Sede',
-                  salesCount: 0,
-                  revenueUsd: 0.0,
-                  discrepanciesUsd: 0.0,
-                  badgeColor: 'bg-purple-50 border-purple-200 text-purple-800',
-                },
-              ].map((c) => (
+              {(() => {
+                const list = staffUsers && staffUsers.length > 0 ? staffUsers : [activeUser];
+                const colors = [
+                  'bg-emerald-50 border-emerald-200 text-emerald-800',
+                  'bg-blue-50 border-blue-200 text-blue-800',
+                  'bg-purple-50 border-purple-200 text-purple-800',
+                ];
+                return list.map((u, i) => {
+                  const uId = (u as any).auth_user_id || u.id;
+                  const userSales = sales.filter((s) => s.cashier_user_id === uId);
+                  const count = userSales.length;
+                  const rev = userSales.reduce((sum, s) => sum + s.total_usd, 0);
+                  const roleLabel = (u as any).role || 'Operador de caja';
+                  return {
+                    id: u.id,
+                    name: u.name || (u as any).email || 'Usuario',
+                    role: roleLabel,
+                    salesCount: count,
+                    revenueUsd: rev,
+                    discrepanciesUsd: 0.0,
+                    badgeColor: colors[i % colors.length],
+                  };
+                });
+              })().map((c) => (
                 <div key={c.id} className="rounded-3xl border border-[#E5E9E7] bg-white p-6 shadow-xs space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
@@ -1057,8 +1268,9 @@ export function PosView16Reports() {
                 </thead>
                 <tbody className="divide-y divide-[#F0F2F1]">
                   {registers.map((r) => {
-                    const isReg1 = r.code === 'REG-01';
-                    const amountUsd = isReg1 ? totalSalesUsd : 0;
+                    const regSales = sales.filter((s) => s.register_id === r.id);
+                    const regSalesCount = regSales.length;
+                    const amountUsd = regSales.reduce((sum, s) => sum + s.total_usd, 0);
                     return (
                       <tr key={r.id} className="hover:bg-[#F6F5F0]/60 transition">
                         <td className="py-3 px-4 font-bold text-[#111827]">{r.name}</td>
@@ -1067,13 +1279,13 @@ export function PosView16Reports() {
                           {shifts.filter((s) => s.register_id === r.id).length}
                         </td>
                         <td className="py-3 px-4 text-center font-bold text-[#111827]">
-                          {isReg1 ? salesCount : 0}
+                          {regSalesCount}
                         </td>
                         <td className="py-3 px-4 text-right font-black text-[#111827]">
                           ${amountUsd.toFixed(2)} USD
                         </td>
                         <td className="py-3 px-4 text-right font-black text-[#111827]">
-                          {(amountUsd * exchangeRate).toLocaleString('es-VE')} VES
+                          {(amountUsd * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} VES
                         </td>
                         <td className="py-3 px-4 text-center">
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
