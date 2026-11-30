@@ -247,6 +247,8 @@ interface PosContextType {
   offlineOperators: OfflineOperatorInfo[];
   switchOperator: (params: { userId: string; pin: string }) => Promise<{ ok: boolean; error?: string }>;
   clearOfflineSigningSession: () => void;
+  /** Cierra la sesión de la cuenta (pide confirmación si quedan operaciones sin sincronizar). */
+  logout: () => Promise<void>;
 
   // Offline-capable mutations
   openShift: (params: {
@@ -1515,6 +1517,29 @@ export function PosProvider({
     switchedOfflineUserRef.current = null;
   }, []);
 
+  const logout = async () => {
+    if (
+      offlineQueueCount > 0 &&
+      !window.confirm(
+        `Hay ${offlineQueueCount} operación(es) pendientes de sincronizar en este equipo. Se conservarán en el navegador, pero no podrás volver a entrar sin internet si borras la sesión. ¿Cerrar sesión de todos modos?`,
+      )
+    ) {
+      return;
+    }
+    clearOfflineSigningSession();
+    try {
+      navigator.serviceWorker?.controller?.postMessage({ type: 'CLEAR_TENANT_CACHE', slug: activeTenantSlug });
+    } catch {
+      // Ignorar
+    }
+    try {
+      await fetch(`/api/t/${activeTenantSlug}/logout`, { method: 'POST' });
+    } catch {
+      // Ignorar error de red en logout local
+    }
+    window.location.href = `/t/${activeTenantSlug}/login`;
+  };
+
   // Apertura de turno (online + offline)
   const openShift: PosContextType['openShift'] = async (params) => {
     const opKey = makeOpKey('shopen');
@@ -2673,6 +2698,7 @@ export function PosProvider({
         offlineOperators,
         switchOperator,
         clearOfflineSigningSession,
+        logout,
         openShift,
         addCashMovement,
         closeShift,

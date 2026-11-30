@@ -101,6 +101,24 @@ export interface ItemInput {
   status: 'active' | 'inactive';
   attributes: Record<string, string | number | boolean>;
   barcodes: string[];
+  compare_at_price_usd: number | null;
+  supplier_id: string | null;
+  tags: string[];
+  weight_kg: number | null;
+  length_cm: number | null;
+  width_cm: number | null;
+  height_cm: number | null;
+}
+
+/** Número opcional (vacío → null); registra error si no es un número ≥ 0. */
+function optionalNumber(raw: unknown, field: string, label: string, errors: FieldError[]): number | null {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return null;
+  const n = parseNumber(raw);
+  if (n === null || n < 0) {
+    errors.push({ field, message: `${label} inválido.` });
+    return null;
+  }
+  return n;
 }
 
 /** Valida el formulario de ficha de producto (WH-03). Las mismas reglas usa la importación. */
@@ -123,13 +141,27 @@ export async function validateItemInput(
   if (price === null || price < 0) errors.push({ field: 'price_usd', message: 'Precio inválido.' });
   if (tax === null || tax < 0 || tax > 100) errors.push({ field: 'tax_rate', message: 'IVA inválido (0 a 100).' });
   if (min === null || min < 0) errors.push({ field: 'min_stock', message: 'Stock mínimo inválido.' });
+  const compareAt = optionalNumber(body.compare_at_price_usd, 'compare_at_price_usd', 'Precio de comparación', errors);
+  const weight = optionalNumber(body.weight_kg, 'weight_kg', 'Peso', errors);
+  const length = optionalNumber(body.length_cm, 'dimensions', 'Largo', errors);
+  const width = optionalNumber(body.width_cm, 'dimensions', 'Ancho', errors);
+  const height = optionalNumber(body.height_cm, 'dimensions', 'Alto', errors);
+  const supplierId = body.supplier_id ? String(body.supplier_id) : null;
+  const rawTags = Array.isArray(body.tags) ? body.tags : String(body.tags ?? '').split(',');
+  const tags = Array.from(new Set(rawTags.map((t) => String(t).trim().replace(/\s+/g, ' ')).filter(Boolean)));
+  if (tags.length > 30) errors.push({ field: 'tags', message: 'Máximo 30 etiquetas.' });
+  if (tags.some((t) => t.length > 40)) errors.push({ field: 'tags', message: 'Cada etiqueta admite 40 caracteres como máximo.' });
 
-  const [{ data: unit }, category] = await Promise.all([
+  const [{ data: unit }, category, supplier] = await Promise.all([
     ctx.service.from('warehouse_units').select('id').eq('tenant_id', ctx.tenantId).eq('id', unitId).eq('status', 'active').maybeSingle(),
     categoryId
       ? ctx.service.from('warehouse_categories').select('id').eq('tenant_id', ctx.tenantId).eq('id', categoryId).maybeSingle()
       : Promise.resolve({ data: null }),
+    supplierId
+      ? ctx.service.from('warehouse_supplier_profiles').select('id').eq('tenant_id', ctx.tenantId).eq('id', supplierId).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
+  if (supplierId && !supplier.data) errors.push({ field: 'supplier_id', message: 'Proveedor no encontrado.' });
   if (!unit) errors.push({ field: 'unit_id', message: 'Selecciona una unidad válida.' });
   if (categoryId && !category.data) errors.push({ field: 'category_id', message: 'Categoría no encontrada.' });
 
@@ -161,6 +193,13 @@ export async function validateItemInput(
       status: body.status === 'inactive' ? 'inactive' : 'active',
       attributes: attrs.values,
       barcodes,
+      compare_at_price_usd: compareAt,
+      supplier_id: supplierId,
+      tags,
+      weight_kg: weight,
+      length_cm: length,
+      width_cm: width,
+      height_cm: height,
     },
   };
 }

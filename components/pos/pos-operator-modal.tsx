@@ -34,6 +34,7 @@ export function PosOperatorModal() {
     reloadStaff,
     activeTenantSlug,
     showNotification,
+    logout,
   } = usePos();
 
   const [tab, setTab] = useState<'switch' | 'pin'>('switch');
@@ -49,7 +50,14 @@ export function PosOperatorModal() {
           offline_pin_ready: Boolean(u.offline_pin_ready),
         }));
 
-  const [selectedOpId, setSelectedOpId] = useState<string>(activeUser.id || eligibleOperators[0]?.id || '');
+  // Por defecto, el operador actual; si no tiene PIN, el primero que sí lo tenga.
+  const defaultOpId =
+    eligibleOperators.find((o) => o.id === activeUser.id && o.has_pin)?.id ??
+    eligibleOperators.find((o) => o.has_pin)?.id ??
+    activeUser.id ??
+    eligibleOperators[0]?.id ??
+    '';
+  const [selectedOpId, setSelectedOpId] = useState<string>(defaultOpId);
   const [pinInput, setPinInput] = useState('');
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -62,14 +70,23 @@ export function PosOperatorModal() {
   const [savingPin, setSavingPin] = useState(false);
 
   useEffect(() => {
-    if (isTerminalLocked) setTab('switch');
+    if (isTerminalLocked) {
+      setTab('switch');
+      setSelectedOpId(defaultOpId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isTerminalLocked]);
+
+  // Sin PIN propio, el modal abre directamente en «Mi PIN».
+  useEffect(() => {
+    if (isOperatorModalOpen && !isTerminalLocked && !me?.has_pin) setTab('pin');
+  }, [isOperatorModalOpen, isTerminalLocked, me?.has_pin]);
 
   useEffect(() => {
     if (!selectedOpId && eligibleOperators.length > 0) {
-      setSelectedOpId(eligibleOperators[0].id);
+      setSelectedOpId(defaultOpId);
     }
-  }, [eligibleOperators, selectedOpId]);
+  }, [eligibleOperators, selectedOpId, defaultOpId]);
 
   const showModal = isTerminalLocked || isOperatorModalOpen;
   if (!showModal) return null;
@@ -267,7 +284,12 @@ export function PosOperatorModal() {
                 />
                 <KeyRound className="absolute right-3.5 top-3.5 h-4 w-4 text-[#52635A]" />
               </div>
-              {!isOnline && selectedOp && !selectedOp.offline_pin_ready && (
+              {selectedOp && !selectedOp.has_pin && (
+                <p className="mt-1.5 text-[11px] font-semibold text-[#B45309]">
+                  {selectedOp.name} aún no tiene PIN. Debe iniciar sesión con su cuenta y crearlo en «Mi PIN».
+                </p>
+              )}
+              {!isOnline && selectedOp && selectedOp.has_pin && !selectedOp.offline_pin_ready && (
                 <p className="mt-1.5 text-[11px] font-semibold text-[#B45309]">
                   Este operador aún no tiene su PIN activado para modo offline.
                 </p>
@@ -278,12 +300,14 @@ export function PosOperatorModal() {
               {!isTerminalLocked && (
                 <button
                   type="button"
+                  disabled={!me?.has_pin}
+                  title={me?.has_pin ? undefined : 'Crea tu PIN en «Mi PIN» antes de bloquear la caja.'}
                   onClick={() => {
                     setPinInput('');
                     setSwitchError(null);
                     setIsTerminalLocked(true);
                   }}
-                  className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] px-4 py-3 text-xs font-bold text-[#111827] hover:bg-[#DCE3DF]"
+                  className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] px-4 py-3 text-xs font-bold text-[#111827] hover:bg-[#DCE3DF] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Lock className="h-3.5 w-3.5" />
                   <span>Bloquear</span>
@@ -291,12 +315,22 @@ export function PosOperatorModal() {
               )}
               <button
                 type="submit"
-                disabled={switching}
+                disabled={switching || (selectedOp ? !selectedOp.has_pin : false)}
                 className="flex-1 rounded-2xl bg-[#1E6B4E] py-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-[#16523B] disabled:opacity-50"
               >
                 {switching ? 'Verificando...' : isTerminalLocked ? 'Desbloquear caja' : 'Cambiar operador'}
               </button>
             </div>
+
+            {isTerminalLocked && (
+              <div className="border-t border-[#E5E9E7] pt-3 text-center text-[11px] text-[#52635A]">
+                ¿Nadie tiene PIN o eres otro usuario?{' '}
+                <button type="button" onClick={() => void logout()} className="font-bold text-[#B91C1C] hover:underline">
+                  Cerrar sesión
+                </button>{' '}
+                e inicia con tu cuenta.
+              </div>
+            )}
           </form>
         ) : (
           <div className="space-y-4">

@@ -42,40 +42,26 @@ export function PosSidebar() {
     isFuncActive,
     isWarehouseEnabled,
     can,
-    offlineQueueCount,
     setIsOperatorModalOpen,
     setIsTerminalLocked,
-    clearOfflineSigningSession,
+    logout,
+    me,
+    showNotification,
   } = usePos();
 
   const [posExpanded, setPosExpanded] = useState(true);
   const [whExpanded, setWhExpanded] = useState(false);
 
-  const handleLogout = async () => {
-    if (
-      offlineQueueCount > 0 &&
-      typeof window !== 'undefined' &&
-      !window.confirm(
-        `Hay ${offlineQueueCount} operación(es) pendientes de sincronizar en este equipo. Se conservarán en el navegador, pero no podrás volver a entrar sin internet si borras la sesión. ¿Cerrar sesión de todos modos?`,
-      )
-    ) {
+  const handleLogout = logout;
+
+  // Sin PIN propio no se podría desbloquear la caja: primero hay que crearlo.
+  const handleLock = () => {
+    if (!me?.has_pin) {
+      setIsOperatorModalOpen(true);
+      showNotification('Crea tu PIN primero', 'Necesitas un PIN personal para poder desbloquear la caja después.', 'alert');
       return;
     }
-    clearOfflineSigningSession();
-    try {
-      navigator.serviceWorker?.controller?.postMessage({
-        type: 'CLEAR_TENANT_CACHE',
-        slug: activeTenantSlug,
-      });
-    } catch {
-      // Ignorar
-    }
-    try {
-      await fetch(`/api/t/${activeTenantSlug}/logout`, { method: 'POST' });
-    } catch {
-      // Ignorar error de red en logout local
-    }
-    window.location.href = `/t/${activeTenantSlug}/login`;
+    setIsTerminalLocked(true);
   };
 
   const isPosModuleActive = [
@@ -408,7 +394,7 @@ export function PosSidebar() {
         {/* Bloquear terminal sin cerrar sesión */}
         <button
           type="button"
-          onClick={() => setIsTerminalLocked(true)}
+          onClick={handleLock}
           className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white/85 transition hover:bg-white/10 hover:text-white"
         >
           <Lock className="h-4 w-4 shrink-0" />

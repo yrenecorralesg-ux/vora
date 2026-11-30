@@ -57,6 +57,7 @@ export function WhBackBar({ slug }: { slug: string }) {
 
   const rel = pathname.slice(base.length).split('/').filter(Boolean);
   if (!pathname.startsWith(base) || rel.length === 0) return null; // Dashboard: no hay a dónde volver.
+  if (rel[0] === 'catalog' && rel.length > 1) return null; // La ficha de producto tiene sus propias migas.
 
   const previous = visited[visited.length - 1] === pathname ? visited[visited.length - 2] : visited[visited.length - 1];
   const fromHistory = Boolean(previous && previous.startsWith(base) && previous !== pathname);

@@ -244,6 +244,18 @@ async function main() {
     assert.ok((await as('authenticated', 'SELECT count(*)::int AS n FROM warehouse_transfers', [], alice)).rows[0].n >= 2);
   });
 
+  await test('product page fields and images: validated, isolated by tenant, written only by the server', async () => {
+    await svc("UPDATE warehouse_items SET compare_at_price_usd = 12, tags = ARRAY['oferta'], weight_kg = 0.5 WHERE id = $1", [item]);
+    await assert.rejects(svc('UPDATE warehouse_items SET compare_at_price_usd = -1 WHERE id = $1', [item]));
+    await assert.rejects(svc('UPDATE warehouse_items SET weight_kg = -2 WHERE id = $1', [item]));
+    const path = `${tA}/${item}/11111111-1111-4111-8111-111111111111.jpg`;
+    await svc('INSERT INTO warehouse_item_media(tenant_id,item_id,path) VALUES($1,$2,$3)', [tA, item, path]);
+    await assert.rejects(svc('INSERT INTO warehouse_item_media(tenant_id,item_id,path) VALUES($1,$2,$3)', [tA, item, '../otro/archivo.jpg']));
+    await assert.rejects(as('authenticated', 'INSERT INTO warehouse_item_media(tenant_id,item_id,path) VALUES($1,$2,$3)', [tA, item, path.replace('1111.jpg', '2222.jpg')], alice));
+    assert.equal((await as('authenticated', 'SELECT count(*)::int AS n FROM warehouse_item_media', [], alice)).rows[0].n, 1);
+    assert.equal((await as('authenticated', 'SELECT count(*)::int AS n FROM warehouse_item_media', [], bob)).rows[0].n, 0);
+  });
+
   console.log(`${passed} warehouse tests passed`);
 }
 main().catch((e) => {
