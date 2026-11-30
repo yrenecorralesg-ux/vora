@@ -11,8 +11,10 @@ import type {
   PosSaleReturn,
   PosSettings,
   PosShift,
+  PosDispatchConfig,
 } from '@/lib/types';
 import { normalizePagoMovilConfig } from '@/lib/pos-pago-movil';
+import { getEffectiveDispatchConfig } from '@/lib/pos-dispatch-presets';
 
 /**
  * Capa de servidor del POS: Supabase es la fuente de verdad. Las rutas
@@ -74,6 +76,7 @@ export interface PosRuntimeConfig {
   stockPolicy: StockPolicy;
   settings: PosTenantSettingsRow;
   pagoMovilConfig: PosPagoMovilConfig | null;
+  dispatchKdsConfig: PosDispatchConfig | null;
 }
 
 export async function getTenantSettings(service: SupabaseClient, tenantId: string): Promise<PosTenantSettingsRow> {
@@ -103,6 +106,7 @@ function normalizeSettings(row: Record<string, any>): PosTenantSettingsRow {
 export function toClientSettings(
   s: PosTenantSettingsRow,
   pagoMovilConfig?: PosPagoMovilConfig | null,
+  dispatchKdsConfig?: PosDispatchConfig | null,
 ): PosSettings {
   return {
     id: s.tenant_id,
@@ -110,6 +114,7 @@ export function toClientSettings(
     branch_id: '',
     active_methods: s.active_methods,
     pago_movil_config: pagoMovilConfig ?? null,
+    dispatch_kds_config: dispatchKdsConfig ? getEffectiveDispatchConfig(dispatchKdsConfig) : undefined,
     max_cashier_discount_percent: s.max_cashier_discount_percent,
     allow_partial_payments: s.allow_partial_payments,
     cross_currency_change_enabled: true,
@@ -160,6 +165,7 @@ export async function loadPosConfig(service: SupabaseClient, tenantId: string): 
     stockPolicy: catalogSource === 'warehouse' && warehouseActive ? 'strict_block' : stockPolicy,
     settings,
     pagoMovilConfig: normalizePagoMovilConfig(posCfg.pago_movil),
+    dispatchKdsConfig: posCfg.dispatch_kds ? getEffectiveDispatchConfig(posCfg.dispatch_kds) : null,
   };
 }
 

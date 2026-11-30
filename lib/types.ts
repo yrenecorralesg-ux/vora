@@ -572,6 +572,30 @@ export interface PosSettings {
   require_pin_for_withdrawals?: boolean;
   require_pin_for_cancel?: boolean;
   enforce_blind_count?: boolean;
+  dispatch_kds_config?: PosDispatchConfig;
+}
+
+export interface PosDispatchStation {
+  id: string;
+  name: string;
+  label?: string;
+}
+
+export type PosDispatchPreset = 'warehouse' | 'restaurant' | 'retail' | 'services' | 'custom';
+
+export interface PosDispatchConfig {
+  preset: PosDispatchPreset;
+  title: string;
+  subtitle: string;
+  stations: PosDispatchStation[];
+  stage1_name: string;
+  stage1_action_label: string;
+  stage2_name: string;
+  stage2_action_label: string;
+  stage3_name: string;
+  stage3_action_label: string;
+  checklist_title: string;
+  ready_badge_text: string;
 }
 
 export interface PosInventoryKardex {
@@ -622,7 +646,7 @@ export interface PosDispatchOrder {
   customer_name: string;
   created_at: string;
   status: PosDispatchStatus;
-  station: 'almacen' | 'cocina' | 'empaque';
+  station: string;
   items: PosDispatchOrderItem[];
   prepared_by?: string;
   completed_at?: string;

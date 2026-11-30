@@ -18,10 +18,21 @@ import {
   Edit2,
   Trash2,
   X,
+  Warehouse,
+  Utensils,
+  Store,
+  Wrench,
+  Boxes,
 } from 'lucide-react';
 import { usePos } from './pos-context';
 import { VE_BANKS, findVeBankName, validatePagoMovilConfig } from '@/lib/pos-pago-movil';
-import type { PosPaymentMethod } from '@/lib/types';
+import { DISPATCH_PRESETS, getEffectiveDispatchConfig } from '@/lib/pos-dispatch-presets';
+import type {
+  PosDispatchConfig,
+  PosDispatchPreset,
+  PosDispatchStation,
+  PosPaymentMethod,
+} from '@/lib/types';
 
 export function PosView17Settings() {
   const {
@@ -126,6 +137,114 @@ export function PosView17Settings() {
     setPmTaxId(pmTaxIdSaved);
     setPmHolderName(pmHolderSaved);
   }, [pmBankSaved, pmPhoneSaved, pmTaxIdSaved, pmHolderSaved]);
+
+  // Dispatch / KDS (Comandas y Almacén) Config
+  const initialDispatchConfig = getEffectiveDispatchConfig(settings.dispatch_kds_config);
+  const [dispatchPreset, setDispatchPreset] = useState<PosDispatchPreset>(
+    settings.dispatch_kds_config?.preset || 'warehouse',
+  );
+  const [dispatchTitle, setDispatchTitle] = useState(initialDispatchConfig.title);
+  const [dispatchSubtitle, setDispatchSubtitle] = useState(initialDispatchConfig.subtitle);
+  const [dispatchStations, setDispatchStations] = useState<PosDispatchStation[]>(initialDispatchConfig.stations);
+  const [dispatchStage1Name, setDispatchStage1Name] = useState(initialDispatchConfig.stage1_name);
+  const [dispatchStage1Action, setDispatchStage1Action] = useState(initialDispatchConfig.stage1_action_label);
+  const [dispatchStage2Name, setDispatchStage2Name] = useState(initialDispatchConfig.stage2_name);
+  const [dispatchStage2Action, setDispatchStage2Action] = useState(initialDispatchConfig.stage2_action_label);
+  const [dispatchStage3Name, setDispatchStage3Name] = useState(initialDispatchConfig.stage3_name);
+  const [dispatchStage3Action, setDispatchStage3Action] = useState(initialDispatchConfig.stage3_action_label);
+  const [newStationLabel, setNewStationLabel] = useState('');
+  const [savingDispatchConfig, setSavingDispatchConfig] = useState(false);
+
+  useEffect(() => {
+    if (settings.dispatch_kds_config) {
+      const eff = getEffectiveDispatchConfig(settings.dispatch_kds_config);
+      setDispatchPreset(settings.dispatch_kds_config.preset || 'warehouse');
+      setDispatchTitle(eff.title);
+      setDispatchSubtitle(eff.subtitle);
+      setDispatchStations(eff.stations);
+      setDispatchStage1Name(eff.stage1_name);
+      setDispatchStage1Action(eff.stage1_action_label);
+      setDispatchStage2Name(eff.stage2_name);
+      setDispatchStage2Action(eff.stage2_action_label);
+      setDispatchStage3Name(eff.stage3_name);
+      setDispatchStage3Action(eff.stage3_action_label);
+    }
+  }, [settings.dispatch_kds_config]);
+
+  const handleApplyPreset = (presetKey: PosDispatchPreset) => {
+    setDispatchPreset(presetKey);
+    if (presetKey === 'custom') return;
+    const p = DISPATCH_PRESETS[presetKey];
+    if (!p) return;
+    setDispatchTitle(p.title);
+    setDispatchSubtitle(p.subtitle);
+    setDispatchStations([...p.stations]);
+    setDispatchStage1Name(p.stage1_name);
+    setDispatchStage1Action(p.stage1_action_label);
+    setDispatchStage2Name(p.stage2_name);
+    setDispatchStage2Action(p.stage2_action_label);
+    setDispatchStage3Name(p.stage3_name);
+    setDispatchStage3Action(p.stage3_action_label);
+  };
+
+  const handleAddStation = (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newStationLabel.trim();
+    if (!label) return;
+    const baseId = label
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '');
+    const id = baseId || `est_${Date.now()}`;
+    if (dispatchStations.some((s) => s.id === id)) {
+      showNotification('Estación existente', 'Ya existe una estación con identificador similar.', 'critical');
+      return;
+    }
+    setDispatchStations([...dispatchStations, { id, name: label, label }]);
+    setNewStationLabel('');
+    setDispatchPreset('custom');
+  };
+
+  const handleRemoveStation = (id: string) => {
+    if (dispatchStations.length <= 1) {
+      showNotification('Atención', 'Debe haber al menos una estación activa.', 'critical');
+      return;
+    }
+    setDispatchStations(dispatchStations.filter((s) => s.id !== id));
+    setDispatchPreset('custom');
+  };
+
+  const handleSaveDispatchConfig = async () => {
+    setSavingDispatchConfig(true);
+    const configToSave: PosDispatchConfig = {
+      preset: dispatchPreset,
+      title: dispatchTitle.trim() || 'Comandas y Despacho',
+      subtitle: dispatchSubtitle.trim(),
+      stations:
+        dispatchStations.length > 0
+          ? dispatchStations
+          : [{ id: 'almacen', name: 'Almacén Central', label: 'Almacén Central' }],
+      stage1_name: dispatchStage1Name.trim() || 'Pendientes',
+      stage1_action_label: dispatchStage1Action.trim() || 'Iniciar Preparación',
+      stage2_name: dispatchStage2Name.trim() || 'En Preparación',
+      stage2_action_label: dispatchStage2Action.trim() || 'Marcar Listo',
+      stage3_name: dispatchStage3Name.trim() || 'Listos para Entrega',
+      stage3_action_label: dispatchStage3Action.trim() || 'Entregar',
+      checklist_title: 'Artículos a verificar',
+      ready_badge_text: '✓ Listo',
+    };
+
+    const res = await saveSettings({ dispatch_kds_config: configToSave });
+    setSavingDispatchConfig(false);
+    if (!res.ok) {
+      showNotification('Error', res.error || 'No se pudo guardar la configuración.', 'critical');
+    } else {
+      showNotification('Configuración guardada', 'Monitor de despacho actualizado con la nueva terminología.', 'success');
+    }
+  };
 
   // Nueva Sede / Sucursal
   const [showNewBranchForm, setShowNewBranchForm] = useState(false);
@@ -959,6 +1078,316 @@ export function PosView17Settings() {
               )}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Personalización de Comandas y Despacho (KDS / Almacén / Cocina) */}
+      <div className="rounded-3xl border border-[#DCE3DF] bg-white p-6 shadow-sm space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E9E7] pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#DCFCE7] text-[#1E6B4E]">
+              <Boxes className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[#111827]">
+                Personalización de Comandas y Despacho (KDS / Almacén / Cocina)
+              </h2>
+              <p className="text-xs text-[#52635A]">
+                Adapta la terminología, estaciones de trabajo y etapas del flujo de despacho según el modelo de negocio.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigateTo('POS-20')}
+            className="rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] px-3.5 py-1.5 text-xs font-bold text-[#111827] hover:bg-[#DCE3DF] transition"
+          >
+            Abrir monitor en vivo
+          </button>
+        </div>
+
+        {/* Selector de Presets */}
+        <div className="space-y-2">
+          <label className="block text-xs font-bold text-[#111827]">
+            Plantilla preconfigurada por tipo de negocio:
+          </label>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => handleApplyPreset('warehouse')}
+              className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition ${
+                dispatchPreset === 'warehouse'
+                  ? 'border-[#1E6B4E] bg-[#DCFCE7]/30 ring-2 ring-[#1E6B4E]/20'
+                  : 'border-[#DCE3DF] bg-[#F6F5F0] hover:bg-[#DCE3DF]/40'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-bold text-xs text-[#111827]">
+                <Warehouse className="h-4 w-4 text-[#1E6B4E]" />
+                <span>Almacén / Logística</span>
+              </div>
+              <span className="text-[10px] text-[#52635A]">Picking, Packing y Despacho</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleApplyPreset('restaurant')}
+              className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition ${
+                dispatchPreset === 'restaurant'
+                  ? 'border-[#1E6B4E] bg-[#DCFCE7]/30 ring-2 ring-[#1E6B4E]/20'
+                  : 'border-[#DCE3DF] bg-[#F6F5F0] hover:bg-[#DCE3DF]/40'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-bold text-xs text-[#111827]">
+                <Utensils className="h-4 w-4 text-[#1E6B4E]" />
+                <span>Restaurante / KDS</span>
+              </div>
+              <span className="text-[10px] text-[#52635A]">Cocina, Barra y Pase</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleApplyPreset('retail')}
+              className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition ${
+                dispatchPreset === 'retail'
+                  ? 'border-[#1E6B4E] bg-[#DCFCE7]/30 ring-2 ring-[#1E6B4E]/20'
+                  : 'border-[#DCE3DF] bg-[#F6F5F0] hover:bg-[#DCE3DF]/40'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-bold text-xs text-[#111827]">
+                <Store className="h-4 w-4 text-[#1E6B4E]" />
+                <span>Tienda / Comercio</span>
+              </div>
+              <span className="text-[10px] text-[#52635A]">Bodega y Mostrador</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleApplyPreset('services')}
+              className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition ${
+                dispatchPreset === 'services'
+                  ? 'border-[#1E6B4E] bg-[#DCFCE7]/30 ring-2 ring-[#1E6B4E]/20'
+                  : 'border-[#DCE3DF] bg-[#F6F5F0] hover:bg-[#DCE3DF]/40'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-bold text-xs text-[#111827]">
+                <Wrench className="h-4 w-4 text-[#1E6B4E]" />
+                <span>Taller / Servicios</span>
+              </div>
+              <span className="text-[10px] text-[#52635A]">Recepción, Reparación y Entrega</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Formulario de Configuración Específica */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Bloque Izquierdo: Textos generales y Estaciones */}
+          <div className="space-y-4 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#111827]">
+              Encabezado del monitor
+            </h3>
+            <div>
+              <label className="block text-[11px] font-bold text-[#111827]">Título de la pantalla</label>
+              <input
+                type="text"
+                value={dispatchTitle}
+                onChange={(e) => {
+                  setDispatchTitle(e.target.value);
+                  setDispatchPreset('custom');
+                }}
+                placeholder="Ej. Monitor de Picking, Packing y Despacho"
+                className="mt-1 w-full rounded-xl border border-[#DCE3DF] bg-white p-2.5 text-xs font-bold text-[#111827]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-[#111827]">Subtítulo descriptivo</label>
+              <input
+                type="text"
+                value={dispatchSubtitle}
+                onChange={(e) => {
+                  setDispatchSubtitle(e.target.value);
+                  setDispatchPreset('custom');
+                }}
+                placeholder="Ej. Trazabilidad en tiempo real para bodega y empaque"
+                className="mt-1 w-full rounded-xl border border-[#DCE3DF] bg-white p-2.5 text-xs font-semibold text-[#111827]"
+              />
+            </div>
+
+            <div className="pt-2 border-t border-[#DCE3DF]/80 space-y-2">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#111827]">
+                Estaciones de trabajo ({dispatchStations.length})
+              </label>
+              <p className="text-[10px] text-[#52635A]">
+                Filtros disponibles en la barra superior del monitor para cada área operativa.
+              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                {dispatchStations.map((station) => (
+                  <span
+                    key={station.id}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE3DF] bg-white px-3 py-1 text-xs font-semibold text-[#111827] shadow-2xs"
+                  >
+                    <span>{station.name || station.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveStation(station.id)}
+                      title="Eliminar estación"
+                      className="text-[#52635A] hover:text-red-600 transition"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <input
+                  type="text"
+                  value={newStationLabel}
+                  onChange={(e) => setNewStationLabel(e.target.value)}
+                  placeholder="Nueva estación (ej: Barra, Bodega 2...)"
+                  className="flex-1 rounded-xl border border-[#DCE3DF] bg-white p-2 text-xs font-medium text-[#111827]"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddStation(e);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddStation}
+                  className="rounded-xl border border-[#1E6B4E] bg-white px-3 py-2 text-xs font-bold text-[#1E6B4E] hover:bg-[#DCFCE7] transition"
+                >
+                  + Agregar
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Bloque Derecho: Etapas y Botones de Acción */}
+          <div className="space-y-4 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#111827]">
+              Terminología de las 3 etapas del flujo
+            </h3>
+
+            {/* Etapa 1 */}
+            <div className="rounded-xl border border-[#DCE3DF] bg-white p-3 space-y-2">
+              <span className="text-[11px] font-bold text-[#B45309] block">
+                ● Columna 1 — Estado Inicial (Pendiente)
+              </span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52635A]">Título columna</label>
+                  <input
+                    type="text"
+                    value={dispatchStage1Name}
+                    onChange={(e) => {
+                      setDispatchStage1Name(e.target.value);
+                      setDispatchPreset('custom');
+                    }}
+                    className="mt-0.5 w-full rounded-lg border border-[#DCE3DF] p-2 text-xs font-semibold text-[#111827]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52635A]">Texto del botón de avance</label>
+                  <input
+                    type="text"
+                    value={dispatchStage1Action}
+                    onChange={(e) => {
+                      setDispatchStage1Action(e.target.value);
+                      setDispatchPreset('custom');
+                    }}
+                    className="mt-0.5 w-full rounded-lg border border-[#DCE3DF] p-2 text-xs font-semibold text-[#111827]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Etapa 2 */}
+            <div className="rounded-xl border border-[#DCE3DF] bg-white p-3 space-y-2">
+              <span className="text-[11px] font-bold text-[#1D4ED8] block">
+                ● Columna 2 — Estado En Progreso
+              </span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52635A]">Título columna</label>
+                  <input
+                    type="text"
+                    value={dispatchStage2Name}
+                    onChange={(e) => {
+                      setDispatchStage2Name(e.target.value);
+                      setDispatchPreset('custom');
+                    }}
+                    className="mt-0.5 w-full rounded-lg border border-[#DCE3DF] p-2 text-xs font-semibold text-[#111827]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52635A]">Texto del botón de avance</label>
+                  <input
+                    type="text"
+                    value={dispatchStage2Action}
+                    onChange={(e) => {
+                      setDispatchStage2Action(e.target.value);
+                      setDispatchPreset('custom');
+                    }}
+                    className="mt-0.5 w-full rounded-lg border border-[#DCE3DF] p-2 text-xs font-semibold text-[#111827]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Etapa 3 */}
+            <div className="rounded-xl border border-[#DCE3DF] bg-white p-3 space-y-2">
+              <span className="text-[11px] font-bold text-[#15803D] block">
+                ● Columna 3 — Estado Terminado (Por Entregar)
+              </span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52635A]">Título columna</label>
+                  <input
+                    type="text"
+                    value={dispatchStage3Name}
+                    onChange={(e) => {
+                      setDispatchStage3Name(e.target.value);
+                      setDispatchPreset('custom');
+                    }}
+                    className="mt-0.5 w-full rounded-lg border border-[#DCE3DF] p-2 text-xs font-semibold text-[#111827]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52635A]">Texto del botón de entrega</label>
+                  <input
+                    type="text"
+                    value={dispatchStage3Action}
+                    onChange={(e) => {
+                      setDispatchStage3Action(e.target.value);
+                      setDispatchPreset('custom');
+                    }}
+                    className="mt-0.5 w-full rounded-lg border border-[#DCE3DF] p-2 text-xs font-semibold text-[#111827]"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Botón Guardar Configuración de Despacho */}
+        <div className="flex justify-end pt-2">
+          <button
+            type="button"
+            onClick={handleSaveDispatchConfig}
+            disabled={savingDispatchConfig}
+            className="flex items-center gap-2 rounded-2xl bg-[#1E6B4E] px-6 py-3 text-xs font-bold uppercase tracking-wider text-white shadow-sm hover:bg-[#16523B] transition disabled:opacity-60"
+          >
+            {savingDispatchConfig ? (
+              <>
+                <RefreshCw className="h-4 w-4 animate-spin" />
+                <span>Guardando configuración...</span>
+              </>
+            ) : (
+              <span>Guardar configuración de despacho</span>
+            )}
+          </button>
         </div>
       </div>
 

@@ -97,7 +97,7 @@ export function deriveDispatchOrders(sales: PosSale[]): PosDispatchOrder[] {
         customer_name: s.customer?.legal_name || 'Consumidor Final',
         created_at: s.created_at,
         status: dispatch.status ?? 'pendiente',
-        station: 'almacen' as const,
+        station: (dispatch as any).station || 'almacen',
         items: (s.lines ?? [])
           .filter((l) => !l.is_service)
           .map((l) => ({ sku: l.sku_snapshot, name: l.name_snapshot, quantity: l.quantity, completed: done.has(l.sku_snapshot) })),

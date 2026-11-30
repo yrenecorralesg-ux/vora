@@ -57,7 +57,7 @@ export async function GET(
     source: settings.exchange_rate_source,
     url: settings.exchange_rate_api_url ?? DEFAULT_RATE_URL,
     timestamp: settings.exchange_rate_updated_at,
-    settings: toClientSettings(settings, config.pagoMovilConfig),
+    settings: toClientSettings(settings, config.pagoMovilConfig, config.dispatchKdsConfig),
   });
 }
 
@@ -145,6 +145,6 @@ export async function POST(
     rate: updated.active_exchange_rate,
     source: updated.exchange_rate_source,
     timestamp: updated.exchange_rate_updated_at,
-    settings: toClientSettings(updated, updatedConfig.pagoMovilConfig),
+    settings: toClientSettings(updated, updatedConfig.pagoMovilConfig, updatedConfig.dispatchKdsConfig),
   });
 }

@@ -27,7 +27,7 @@ export async function GET(
     .limit(200);
   return NextResponse.json({
     ok: true,
-    settings: toClientSettings(config.settings, config.pagoMovilConfig),
+    settings: toClientSettings(config.settings, config.pagoMovilConfig, config.dispatchKdsConfig),
     catalog_source: config.catalogSource,
     stock_policy: config.stockPolicy,
     track_stock: config.trackStock,
@@ -126,7 +126,7 @@ export async function POST(
       .single();
     if (error || !data) return NextResponse.json({ ok: false, error: 'No se pudo guardar la configuración.' }, { status: 500 });
 
-    if (validatedPagoMovil?.ok) {
+    if (validatedPagoMovil?.ok || body.dispatch_kds_config !== undefined) {
       const { data: existingFeature } = await service
         .from('tenant_features')
         .select('enabled, contracted, config')
@@ -137,7 +137,13 @@ export async function POST(
         existingFeature?.config && typeof existingFeature.config === 'object'
           ? (existingFeature.config as Record<string, unknown>)
           : {};
-      const nextCfg = { ...baseCfg, pago_movil: validatedPagoMovil.value };
+      const nextCfg = { ...baseCfg };
+      if (validatedPagoMovil?.ok) {
+        nextCfg.pago_movil = validatedPagoMovil.value;
+      }
+      if (body.dispatch_kds_config !== undefined) {
+        nextCfg.dispatch_kds = body.dispatch_kds_config;
+      }
       const { error: tfError } = await service.from('tenant_features').upsert(
         {
           tenant_id: tenantId,
@@ -149,7 +155,7 @@ export async function POST(
         { onConflict: 'tenant_id,feature_key' },
       );
       if (tfError) {
-        return NextResponse.json({ ok: false, error: 'No se pudieron guardar los datos de Pago Móvil.' }, { status: 500 });
+        return NextResponse.json({ ok: false, error: 'No se pudo guardar la configuración de funciones del módulo.' }, { status: 500 });
       }
     }
 
@@ -162,12 +168,12 @@ export async function POST(
       entity_id: tenantId,
       description: 'Actualización de parámetros operativos del POS',
       metadata: validatedPagoMovil?.ok
-        ? { ...patch, pago_movil_config: validatedPagoMovil.value }
-        : patch,
+        ? { ...patch, pago_movil_config: validatedPagoMovil.value, dispatch_kds_config: body.dispatch_kds_config }
+        : { ...patch, dispatch_kds_config: body.dispatch_kds_config },
     });
     return NextResponse.json({
       ok: true,
-      settings: toClientSettings(updatedConfig.settings, updatedConfig.pagoMovilConfig),
+      settings: toClientSettings(updatedConfig.settings, updatedConfig.pagoMovilConfig, updatedConfig.dispatchKdsConfig),
     });
   }
 
