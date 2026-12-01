@@ -21,7 +21,6 @@ const LINK_RULES: { href: string; permission?: WarehousePermission; fn?: Warehou
   { href: '/scan', permission: 'stock.receive', fn: 'wh_scanner' },
   { href: '/warehouses', fn: 'wh_warehouses' },
   { href: '/imports', permission: 'import.validate', fn: 'wh_imports' },
-  { href: '/suppliers', fn: 'wh_suppliers' },
   { href: '/reports', permission: 'report.view', fn: 'wh_reports' },
   { href: '/pos', fn: 'wh_pos_integration' },
   { href: '/settings', permission: 'warehouse.configure', fn: 'wh_settings' },
@@ -32,17 +31,7 @@ const LINK_RULES: { href: string; permission?: WarehousePermission; fn?: Warehou
 ];
 
 async function hiddenLinks(ctx: WarehouseContext): Promise<string[]> {
-  const hidden = LINK_RULES.filter((r) => (r.permission && !ctx.can(r.permission)) || (r.fn && !ctx.functions[r.fn])).map((r) => r.href);
-  const { data: suppliers } = await ctx.service
-    .from('tenant_features')
-    .select('enabled, contracted')
-    .eq('tenant_id', ctx.tenantId)
-    .eq('feature_key', 'warehouse.suppliers')
-    .maybeSingle();
-  if (suppliers && (!suppliers.enabled || !suppliers.contracted)) {
-    if (!hidden.includes('/suppliers')) hidden.push('/suppliers');
-  }
-  return hidden;
+  return LINK_RULES.filter((r) => (r.permission && !ctx.can(r.permission)) || (r.fn && !ctx.functions[r.fn])).map((r) => r.href);
 }
 
 /**

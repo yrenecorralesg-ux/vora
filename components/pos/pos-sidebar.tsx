@@ -23,7 +23,6 @@ import {
   ArrowLeftRight,
   History,
   ScanBarcode,
-  Truck,
   FileSpreadsheet,
   KeyRound,
 } from 'lucide-react';
@@ -216,7 +215,6 @@ export function PosSidebar() {
     { label: 'Escaneo', href: '/scan', icon: ScanBarcode },
     { label: 'Almacenes', href: '/warehouses', icon: Warehouse },
     { label: 'Importaciones', href: '/imports', icon: FileSpreadsheet },
-    { label: 'Proveedores', href: '/suppliers', icon: Truck },
     { label: 'Reportes', href: '/reports', icon: BarChart2 },
     ...(can('warehouse.configure')
       ? [{ label: 'Configuración', href: '/settings', icon: Settings }]

@@ -43,7 +43,6 @@ export type WarehouseFunction =
   | 'wh_scanner'
   | 'wh_warehouses'
   | 'wh_imports'
-  | 'wh_suppliers'
   | 'wh_reports'
   | 'wh_pos_integration'
   | 'wh_settings'
@@ -163,7 +162,6 @@ async function loadContext(access: TenantApiAccess, knownTenant?: TenantSnapshot
         wh_scanner: fn('wh_scanner'),
         wh_warehouses: fn('wh_warehouses'),
         wh_imports: fn('wh_imports'),
-        wh_suppliers: fn('wh_suppliers'),
         wh_reports: fn('wh_reports'),
         wh_pos_integration: fn('wh_pos_integration'),
         wh_settings: fn('wh_settings'),

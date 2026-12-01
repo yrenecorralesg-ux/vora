@@ -260,7 +260,6 @@ export const CRM_MODULES_CATALOG: Record<string, ModuleDefinition> = {
       { key: 'wh_scanner', name: 'Escaneo de Códigos', description: 'Lector USB/Bluetooth tipo teclado o entrada manual (WH-23).', defaultEnabled: true },
       { key: 'wh_warehouses', name: 'Gestión de Almacenes', description: 'Creación y administración de sedes, depósitos y zonas físicas (WH-10).', defaultEnabled: true },
       { key: 'wh_imports', name: 'Importación Excel/CSV', description: 'Plantillas, validación por fila y aplicación idempotente (WH-19 a WH-22, WH-27).', defaultEnabled: true },
-      { key: 'wh_suppliers', name: 'Directorio de Proveedores', description: 'Fichas comerciales de proveedores y condiciones de compra (WH-13).', defaultEnabled: true },
       { key: 'wh_reports', name: 'Reportes Warehouse', description: 'Valorización, rotación y movimientos exportables (WH-11).', defaultEnabled: true },
       { key: 'wh_pos_integration', name: 'Integración POS', description: 'Descuento y reverso de stock por ventas POS (WH-14).', defaultEnabled: true },
       { key: 'wh_settings', name: 'Configuración General', description: 'Ajustes operativos, políticas de inventario y valores por defecto (WH-15).', defaultEnabled: true },
