@@ -13,6 +13,7 @@ import {
   userDisplayNames,
   verifyOfflinePinProof,
 } from '@/lib/pos/server';
+import { syncPosSaleToCrm } from '@/lib/crm/pos-sync';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -187,6 +188,9 @@ export async function POST(
 
     const result = data as { sale_id: string; replay: boolean };
     const sale = await getSale(service, tenantId, result.sale_id);
+    if (!result.replay && sale) {
+      await syncPosSaleToCrm(service, tenantId, sale);
+    }
     return NextResponse.json({
       ok: true,
       sale,

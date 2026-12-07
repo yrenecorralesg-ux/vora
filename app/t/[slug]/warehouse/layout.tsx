@@ -44,7 +44,7 @@ export default async function WarehouseLayout({ children, params }: { children: 
 
   // Redirige a /warehouse/inactive con el motivo si el módulo no puede abrirse.
   const ctx = await requireWarehousePage(params.slug);
-  const [hidden, { data: branding }, canConfigurePos] = await Promise.all([
+  const [hidden, { data: branding }, canConfigurePos, { data: crmFeature }] = await Promise.all([
     hiddenLinks(ctx),
     ctx.service
       .from('tenant_branding')
@@ -52,6 +52,12 @@ export default async function WarehouseLayout({ children, params }: { children: 
       .eq('tenant_id', ctx.tenantId)
       .maybeSingle(),
     hasTenantPermission(ctx, 'pos.settings.manage'),
+    ctx.service
+      .from('tenant_features')
+      .select('enabled, contracted')
+      .eq('tenant_id', ctx.tenantId)
+      .eq('feature_key', 'crm.suite')
+      .maybeSingle(),
   ]);
 
   const primaryColor = branding?.primary_color || '#144D37';
@@ -76,6 +82,7 @@ export default async function WarehouseLayout({ children, params }: { children: 
         hidden={hidden}
         canConfigurePos={canConfigurePos}
         canAccessPos={isFullCrossModuleRole(ctx.role)}
+        canAccessCrm={isFullCrossModuleRole(ctx.role) && Boolean(crmFeature?.enabled && crmFeature?.contracted)}
         branding={{
           primaryColor,
           secondaryColor,

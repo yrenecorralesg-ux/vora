@@ -25,6 +25,9 @@ import {
   ScanBarcode,
   FileSpreadsheet,
   KeyRound,
+  Briefcase,
+  TrendingUp,
+  ListTodo,
 } from 'lucide-react';
 import { usePos } from './pos-context';
 import { cn } from '@/lib/utils';
@@ -40,6 +43,7 @@ export function PosSidebar() {
     navigateTo,
     isFuncActive,
     isWarehouseEnabled,
+    isCrmEnabled,
     can,
     offlineQueueCount,
     setIsOperatorModalOpen,
@@ -49,6 +53,7 @@ export function PosSidebar() {
 
   const [posExpanded, setPosExpanded] = useState(true);
   const [whExpanded, setWhExpanded] = useState(false);
+  const [crmExpanded, setCrmExpanded] = useState(false);
 
   const handleLogout = async () => {
     if (
@@ -352,6 +357,55 @@ export function PosSidebar() {
                       <Link
                         key={item.href}
                         href={`/t/${activeTenantSlug}/warehouse${item.href}`}
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white/70 hover:text-white hover:bg-white/10 transition-all"
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Módulo Principal 3: VORA CRM (solo si está activo y el rol tiene acceso completo) */}
+          {isCrmEnabled && isFullCrossModuleRole(activeUser.role) && (
+            <div className="flex flex-col mt-1">
+              <button
+                type="button"
+                onClick={() => setCrmExpanded((prev) => !prev)}
+                className="group flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Briefcase className="h-4.5 w-4.5 shrink-0 transition-transform group-hover:scale-105" />
+                  <span className="truncate">CRM</span>
+                </div>
+                <ChevronDown
+                  className={cn(
+                    'h-4 w-4 shrink-0 transition-transform duration-200 text-white/70',
+                    crmExpanded ? 'rotate-0' : '-rotate-90',
+                  )}
+                />
+              </button>
+
+              {crmExpanded && (
+                <div
+                  className="ml-4 mt-1 pl-3 border-l-2 flex flex-col gap-1 max-h-[300px] overflow-y-auto pr-1"
+                  style={{ borderColor: `color-mix(in srgb, ${secondaryColor} 50%, transparent)` }}
+                >
+                  {[
+                    { label: 'Resumen CRM', href: '', icon: LayoutDashboard },
+                    { label: 'Clientes 360°', href: '/customers', icon: Users },
+                    { label: 'Ventas / Pipeline', href: '/sales', icon: TrendingUp },
+                    { label: 'Tareas', href: '/tasks', icon: ListTodo },
+                    { label: 'Políticas CRM', href: '/settings', icon: Settings },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <Link
+                        key={item.href || 'crm-home'}
+                        href={`/t/${activeTenantSlug}/crm${item.href}`}
                         className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white/70 hover:text-white hover:bg-white/10 transition-all"
                       >
                         <Icon className="h-4 w-4 shrink-0" />

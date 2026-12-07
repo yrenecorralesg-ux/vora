@@ -27,16 +27,17 @@ export const dynamic = 'force-dynamic';
 
 const CATEGORY_LABELS: Record<string, string> = {
   crm: 'CRM',
+  commerce: 'Comercio y facturacion',
+  warehouse: 'Inventario (Warehouse)',
   integration: 'Integraciones',
   channel: 'Canales',
   automation: 'Automatizacion',
   analytics: 'Analitica',
-  commerce: 'Comercio y facturacion',
   finance: 'Finanzas y pagos',
   fiscal: 'Gestion fiscal',
 };
 
-const CATEGORY_ORDER = ['crm', 'integration', 'channel', 'automation', 'analytics', 'commerce', 'finance', 'fiscal'];
+const CATEGORY_ORDER = ['crm', 'commerce', 'warehouse', 'integration', 'channel', 'automation', 'analytics', 'finance', 'fiscal'];
 
 const STATUS_LABELS: Record<ImplementationStatus, string> = {
   implemented: 'Implementado',
@@ -78,7 +79,7 @@ export default async function ModulesPage() {
   const { data, error } = await supabase
     .from('features')
     .select(
-      'key, name, description, category, dependencies, implementation_status, sort_order'
+      'key, name, description, category, dependencies, implementation_status, sort_order, available_functions'
     )
     .order('sort_order', { ascending: true });
 
@@ -219,8 +220,13 @@ export default async function ModulesPage() {
                                 </code>
                               </TableCell>
                               <TableCell>
-                                <div className="font-medium text-foreground">
-                                  {f.name}
+                                <div className="flex items-center gap-2 font-medium text-foreground">
+                                  <span>{f.name}</span>
+                                  {Array.isArray((f as any).available_functions) && (f as any).available_functions.length > 0 && (
+                                    <Badge variant="outline" className="text-[10px]">
+                                      {(f as any).available_functions.length} funciones
+                                    </Badge>
+                                  )}
                                 </div>
                                 <div className="max-w-md truncate text-xs text-muted-foreground">
                                   {f.description}

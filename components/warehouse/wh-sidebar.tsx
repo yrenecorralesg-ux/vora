@@ -9,6 +9,7 @@ import {
   ArrowUpFromLine,
   BarChart2,
   Boxes,
+  Briefcase,
   ChevronDown,
   ClipboardCheck,
   FileSpreadsheet,
@@ -112,6 +113,7 @@ function NavContent({
   hidden,
   canConfigurePos,
   canAccessPos,
+  canAccessCrm,
   branding,
   onNavigate,
 }: {
@@ -121,6 +123,7 @@ function NavContent({
   hidden: string[];
   canConfigurePos: boolean;
   canAccessPos: boolean;
+  canAccessCrm: boolean;
   branding?: WarehouseSidebarBranding;
   onNavigate?: () => void;
 }) {
@@ -236,6 +239,18 @@ function NavContent({
           )}
         </div>
       )}
+
+      {/* Módulo Principal: VORA CRM (solo si está activo y es admin completo) */}
+      {canAccessCrm && (
+        <Link
+          href={`/t/${slug}/crm`}
+          onClick={onNavigate}
+          className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
+        >
+          <Briefcase className="h-4.5 w-4.5 shrink-0" />
+          <span className="truncate">CRM</span>
+        </Link>
+      )}
     </nav>
   );
 }
@@ -249,6 +264,7 @@ export function WarehouseSidebar({
   hidden = [],
   canConfigurePos = false,
   canAccessPos = false,
+  canAccessCrm = false,
   branding,
 }: {
   slug: string;
@@ -256,6 +272,7 @@ export function WarehouseSidebar({
   hidden?: string[];
   canConfigurePos?: boolean;
   canAccessPos?: boolean;
+  canAccessCrm?: boolean;
   branding?: WarehouseSidebarBranding;
 }) {
   const pathname = usePathname();
@@ -293,6 +310,7 @@ export function WarehouseSidebar({
             hidden={hidden}
             canConfigurePos={canConfigurePos}
             canAccessPos={canAccessPos}
+            canAccessCrm={canAccessCrm}
             branding={branding}
           />
         </div>
@@ -364,6 +382,7 @@ export function WarehouseSidebar({
                 hidden={hidden}
                 canConfigurePos={canConfigurePos}
                 canAccessPos={canAccessPos}
+                canAccessCrm={canAccessCrm}
                 branding={branding}
                 onNavigate={() => setOpen(false)}
               />

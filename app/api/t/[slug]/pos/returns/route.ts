@@ -12,6 +12,7 @@ import {
   verifyOfflinePinProof,
   verifySupervisorPin,
 } from '@/lib/pos/server';
+import { syncPosReturnToCrm } from '@/lib/crm/pos-sync';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -188,11 +189,15 @@ export async function POST(
       return NextResponse.json({ ok: false, error: sqlErrorMessage(error, 'No se pudo procesar la devolución.') }, { status: 409 });
     }
     const result = data as { return_id: string };
-    const returns = await listReturns(service, tenantId);
+    const [returns, updatedSale] = await Promise.all([
+      listReturns(service, tenantId),
+      getSale(service, tenantId, sale.id),
+    ]);
+    await syncPosReturnToCrm(service, tenantId, updatedSale);
     return NextResponse.json({
       ok: true,
       return_record: returns.find((r) => r.id === result.return_id) ?? null,
-      sale: await getSale(service, tenantId, sale.id),
+      sale: updatedSale,
     });
   } catch (err) {
     const e = err as PosError;

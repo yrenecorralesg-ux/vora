@@ -176,7 +176,7 @@ export async function hasConfigPermission(access: TenantApiAccess): Promise<bool
     .from('role_permissions')
     .select('permission')
     .eq('role_key', access.role)
-    .in('permission', ['pos.settings.manage', 'warehouse.configure'])
+    .in('permission', ['pos.settings.manage', 'warehouse.configure', 'crm.configure'])
     .eq('scope', 'tenant')
     .limit(1);
   return Boolean(data && data.length > 0);

@@ -46,11 +46,11 @@ async function main() {
       assert.equal(response.status,403);
     });
   }
-  // Every POS and Warehouse handler must reject anonymous calls before touching data.
+  // Every POS, Warehouse and CRM handler must reject anonymous calls before touching data.
   const tenantApiMocks = { ...anonymous, 'server-only': {}, '@/lib/pos-service': { posStore: {}, casheaProvider: {} } };
   const walk = (dir) => !fs.existsSync(path.join(root, dir)) ? [] : fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name === 'route.ts' ? [`${dir}/${e.name}`] : []);
-  for (const route of [...walk('app/api/t/[slug]/pos'), ...walk('app/api/t/[slug]/warehouse')]) {
+  for (const route of [...walk('app/api/t/[slug]/pos'), ...walk('app/api/t/[slug]/warehouse'), ...walk('app/api/t/[slug]/crm')]) {
     const handlers = load(route, tenantApiMocks);
     for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].filter((m) => handlers[m])) {
       await test(`anonymous ${method} blocked: ${route}`, async () => {
@@ -119,6 +119,10 @@ function fakeDb(tables, calls = [], rpcResults = {}) {
       eq: (k, v) => { filters.push((r) => r[k] === v); return q; },
       neq: (k, v) => { filters.push((r) => r[k] !== v); return q; },
       in: (k, vs) => { filters.push((r) => vs.includes(r[k])); return q; },
+      gt: (k, v) => { filters.push((r) => Number(r[k] ?? 0) > Number(v)); return q; },
+      gte: (k, v) => { filters.push((r) => String(r[k] ?? '') >= String(v)); return q; },
+      lte: (k, v) => { filters.push((r) => String(r[k] ?? '') <= String(v)); return q; },
+      ilike: (k, v) => { const needle = String(v).replace(/%/g, '').toLowerCase(); filters.push((r) => String(r[k] ?? '').toLowerCase().includes(needle)); return q; },
       insert: (v) => { pending = ['insert', table, v]; return q; },
       upsert: (v) => { pending = ['upsert', table, v]; return q; },
       update: (v) => { pending = ['update', table, v]; return q; },
@@ -413,7 +417,9 @@ async function warehouseMvpTests() {
     const pmDb = {
       tenants: [{ id: 'tP', slug: 'demo-co', commercial_name: 'Demo', commercial_status: 'active' }],
       tenant_memberships: [{ tenant_id: 'tP', auth_user_id: 'admin-p', role: 'tenant_admin', status: 'active' }],
-      role_permissions: [],
+      role_permissions: [
+        { role_key: 'crm_client', permission: 'crm.portal.use', scope: 'tenant' },
+      ],
       features: [{ key: 'commerce.pos', implementation_status: 'implemented' }],
       tenant_features: [
         {
@@ -751,19 +757,38 @@ async function moduleIsolationTests() {
       { tenant_id: 'tA', auth_user_id: 'auditor-a', role: 'pos_auditor', status: 'active', created_at: '2026-11-03' },
       { tenant_id: 'tA', auth_user_id: 'wh-a', role: 'wh_manager', status: 'active', created_at: '2026-11-04' },
       { tenant_id: 'tA', auth_user_id: 'member-a', role: 'member', status: 'active', created_at: '2026-11-05' },
+      { tenant_id: 'tA', auth_user_id: 'crm-adv-a', role: 'crm_advisor', status: 'active', created_at: '2026-11-06' },
+      { tenant_id: 'tA', auth_user_id: 'crm-client-a', role: 'crm_client', status: 'active', created_at: '2026-11-07' },
     ],
     role_permissions: [
       { role_key: 'pos_cashier', permission: 'pos.sales.create', scope: 'tenant' },
       { role_key: 'pos_auditor', permission: 'pos.reports.view', scope: 'tenant' },
       { role_key: 'wh_manager', permission: 'catalog.create', scope: 'tenant' },
       { role_key: 'wh_manager', permission: 'warehouse.configure', scope: 'tenant' },
+      { role_key: 'crm_advisor', permission: 'crm.dashboard.view', scope: 'tenant' },
+      { role_key: 'crm_advisor', permission: 'crm.customers.view', scope: 'tenant' },
+      { role_key: 'crm_client', permission: 'crm.portal.use', scope: 'tenant' },
     ],
     tenant_role_matrix: [],
+    features: [
+      {
+        key: 'crm.suite',
+        implementation_status: 'implemented',
+        available_functions: [
+          { key: 'crm_dashboard', default_enabled: true },
+          { key: 'crm_sales', default_enabled: true },
+          { key: 'crm_settings', default_enabled: true },
+          { key: 'crm_client_portal', default_enabled: false },
+        ],
+      },
+    ],
     tenant_features: [
       { tenant_id: 'tA', feature_key: 'commerce.pos', enabled: true, contracted: true, config: {} },
       { tenant_id: 'tA', feature_key: 'warehouse.inventory', enabled: true, contracted: true, config: {} },
+      { tenant_id: 'tA', feature_key: 'crm.suite', enabled: true, contracted: true, config: { functions: { crm_client_portal: true } } },
       { tenant_id: 'tA', feature_key: 'crm.customers', enabled: true, contracted: true, config: {} },
     ],
+    crm_settings: [{ tenant_id: 'tA', catalog_source: 'warehouse', advisor_metrics_visibility: 'self_only' }],
     warehouse_settings: [{ tenant_id: 'tA' }],
     warehouse_warehouses: [{ id: 'wh-1', tenant_id: 'tA', name: 'Principal', code: 'PRINCIPAL' }],
     warehouse_balances: [],
@@ -841,6 +866,356 @@ async function moduleIsolationTests() {
 
     const tAccessWh = load('lib/tenant-access.ts', asRoleUser('wh-a', 'wh_manager'));
     await assert.rejects(() => tAccessWh.requireTenantFeature('empresa-a', 'crm.customers'), /REDIRECT:\/t\/empresa-a\/warehouse$/);
+
+    const crmAccessCashier = load('lib/crm/access.ts', asRoleUser('cajero-a', 'pos_cashier'));
+    await assert.rejects(() => crmAccessCashier.requireCrmPage('empresa-a'), /REDIRECT:\/t\/empresa-a\/pos$/);
+
+    const crmAccessClient = load('lib/crm/access.ts', asRoleUser('crm-client-a', 'crm_client'));
+    await assert.rejects(() => crmAccessClient.requireCrmPage('empresa-a'), /REDIRECT:\/t\/empresa-a\/crm\/portal$/);
+  });
+
+  await test('CRM APIs enforce cross-module isolation, per-function toggles, and module config validation', async () => {
+    assert.equal((await load('app/api/t/[slug]/crm/features/route.ts', asRoleUser('cajero-a', 'pos_cashier')).GET(getReq(), ctx)).status, 403);
+    assert.equal((await load('app/api/t/[slug]/crm/features/route.ts', asRoleUser('wh-a', 'wh_manager')).GET(getReq(), ctx)).status, 403);
+    assert.equal((await load('app/api/t/[slug]/pos/features/route.ts', asRoleUser('crm-adv-a', 'crm_advisor')).GET(getReq(), ctx)).status, 403);
+    assert.equal((await load('app/api/t/[slug]/warehouse/stock/route.ts', asRoleUser('crm-adv-a', 'crm_advisor')).GET(getReq(), ctx)).status, 403);
+
+    const advFeaturesRes = await load('app/api/t/[slug]/crm/features/route.ts', asRoleUser('crm-adv-a', 'crm_advisor')).GET(getReq(), ctx);
+    assert.equal(advFeaturesRes.status, 200);
+    const advSettingsRes = await load('app/api/t/[slug]/crm/settings/route.ts', asRoleUser('crm-adv-a', 'crm_advisor')).GET(getReq(), ctx);
+    assert.equal(advSettingsRes.status, 403);
+    const adminSettingsRes = await load('app/api/t/[slug]/crm/settings/route.ts', asRoleUser('admin-a', 'tenant_admin')).GET(getReq(), ctx);
+    assert.equal(adminSettingsRes.status, 200);
+
+    const modRoute = load('app/api/t/[slug]/modules/route.ts', asRoleUser('admin-a', 'tenant_admin'));
+    const badFnRes = await modRoute.PATCH(
+      new Request('https://vora.venesoftca.com/api/test', {
+        method: 'PATCH',
+        body: JSON.stringify({ feature_key: 'crm.suite', enabled: true, config: { functions: { unknown_fn: true } } }),
+      }),
+      ctx,
+    );
+    assert.equal(badFnRes.status, 400);
+
+    const crmRow = db.tenant_features.find((f) => f.feature_key === 'crm.suite');
+    crmRow.config = { functions: { crm_settings: false, crm_client_portal: true } };
+    const disabledFnRes = await load('app/api/t/[slug]/crm/settings/route.ts', asRoleUser('admin-a', 'tenant_admin')).GET(getReq(), ctx);
+    assert.equal(disabledFnRes.status, 403);
+
+    crmRow.enabled = false;
+    const crmAccessInactive = load('lib/crm/access.ts', asRoleUser('admin-a', 'tenant_admin'));
+    await assert.rejects(() => crmAccessInactive.requireCrmPage('empresa-a'), /REDIRECT:\/t\/empresa-a\/crm\/inactive\?reason=inactive$/);
+  });
+
+  await test('CRM Phase 4 connects POS sales, Warehouse catalog, automation rules, and RFM segments cleanly', async () => {
+    const fiftyDaysAgo = new Date(Date.now() - 50 * 86_400_000).toISOString();
+    const p4Calls = [];
+    const p4Db = {
+      tenants: [{ id: 'tA', slug: 'empresa-a', commercial_name: 'Empresa A', commercial_status: 'active', technical_status: 'ready' }],
+      tenant_memberships: [
+        { tenant_id: 'tA', auth_user_id: 'admin-a', role: 'tenant_admin', status: 'active' },
+        { tenant_id: 'tA', auth_user_id: 'crm-adv-a', role: 'crm_advisor', status: 'active' },
+      ],
+      role_permissions: [
+        { role_key: 'crm_advisor', permission: 'crm.products.manage', scope: 'tenant' },
+        { role_key: 'crm_advisor', permission: 'crm.tasks.manage', scope: 'tenant' },
+        { role_key: 'crm_advisor', permission: 'crm.segments.view', scope: 'tenant' },
+        { role_key: 'crm_advisor', permission: 'crm.customers.view', scope: 'tenant' },
+      ],
+      tenant_role_matrix: [],
+      tenant_features: [
+        { tenant_id: 'tA', feature_key: 'warehouse.inventory', enabled: true, contracted: true, config: {} },
+        {
+          tenant_id: 'tA',
+          feature_key: 'crm.suite',
+          enabled: true,
+          contracted: true,
+          config: { functions: { crm_customer_export: false, crm_automation_followups: true, crm_products: true, crm_tasks: true, crm_segments: true } },
+        },
+      ],
+      crm_settings: [{
+        tenant_id: 'tA',
+        catalog_source: 'warehouse',
+        automation_repurchase_45d: true,
+        automation_fair_leads_72h: true,
+        allow_export_import: true,
+        advisor_metrics_visibility: 'global',
+        excluded_products_access_policy: 'admins_only',
+        excluded_products_allowed_users: [],
+      }],
+      warehouse_items: [
+        { id: 'wh-item-1', tenant_id: 'tA', sku: 'VELA-01', name: 'Vela Vainilla', track_stock: true, price_usd: 25, tax_rate: 16, min_stock: 5, status: 'active', warehouse_categories: { name: 'Velas' }, warehouse_units: { symbol: 'und' }, warehouse_balances: [{ on_hand: 15, reserved: 3 }] },
+      ],
+      crm_product_rules: [
+        { tenant_id: 'tA', source_type: 'warehouse', source_id: 'wh-item-1', custom_price: null, discount_percent: 20, is_excluded: false },
+      ],
+      crm_customers: [
+        { id: 'cust-1', tenant_id: 'tA', name: 'Ana Gómez', origin: 'pos', purchases_count: 3, total_spent: 240, last_purchase_date: fiftyDaysAgo, favorite_product: 'Vela Vainilla', assigned_advisor_name: 'Asesor 1' },
+      ],
+      crm_tasks: [],
+      crm_fair_submissions: [],
+    };
+    const p4Service = fakeDb(p4Db, p4Calls);
+    const p4Mocks = (userId, role) => ({
+      ...asRoleUser(userId, role),
+      '@/lib/supabase-server': { getSupabaseServerClient: () => ({}), getSupabaseServiceClient: () => p4Service },
+    });
+
+    // 1. Warehouse catalog bridge calculates live stock (15 - 3 = 12) and CRM 20% discount ($25 -> $20)
+    const prodRoute = load('app/api/t/[slug]/crm/products/route.ts', p4Mocks('crm-adv-a', 'crm_advisor'));
+    const prodRes = await prodRoute.GET(getReq(), ctx);
+    assert.equal(prodRes.status, 200);
+    const prodBody = await prodRes.json();
+    assert.equal(prodBody.source, 'warehouse');
+    assert.equal(prodBody.items[0].available_stock, 12);
+    assert.equal(prodBody.items[0].effective_price_usd, 20);
+
+    // 2. Advisor cannot exclude product when policy is admins_only
+    const exclRes = await prodRoute.PATCH(
+      postReq({ source_type: 'warehouse', source_id: 'wh-item-1', discount_percent: 10, is_excluded: true }),
+      ctx,
+    );
+    // Note: PATCH method via Request
+    assert.equal(exclRes.status, 403);
+
+    // 3. Disabled crm_customer_export blocks export with 403
+    const expRes = await load('app/api/t/[slug]/crm/customers/export/route.ts', p4Mocks('admin-a', 'tenant_admin')).GET(getReq(), ctx);
+    assert.equal(expRes.status, 403);
+
+    // 4. Automation run creates 45d repurchase task from customer synced with purchase 50d ago
+    const autoRes = await load('app/api/t/[slug]/crm/automation/run/route.ts', p4Mocks('crm-adv-a', 'crm_advisor')).POST(postReq({}), ctx);
+    assert.equal(autoRes.status, 200);
+    const autoBody = await autoRes.json();
+    assert.equal(autoBody.tasksCreated, 1);
+    assert.ok(p4Calls.some(([k, t]) => k === 'insert' && t === 'crm_tasks'));
+
+    // 5. Segments RFM calculates en_riesgo for 50d customer
+    const segRes = await load('app/api/t/[slug]/crm/segments/route.ts', p4Mocks('crm-adv-a', 'crm_advisor')).GET(getReq(), ctx);
+    assert.equal(segRes.status, 200);
+    const segBody = await segRes.json();
+    assert.equal(segBody.customers[0].rfm_segment, 'en_riesgo');
+    assert.equal(segBody.customers[0].inactivity_bucket, '45d');
+
+    // 6. POS sale -> CRM sync writes crm_customers, crm_deals (won, pos), and crm_orders (pos)
+    const posSyncMod = load('lib/crm/pos-sync.ts', { 'server-only': {} });
+    await posSyncMod.syncPosSaleToCrm(p4Service, 'tA', {
+      id: 'sale-pos-99',
+      sale_number: 'VTA-0000099',
+      commercial_status: 'confirmada',
+      total_usd: 58,
+      created_at: '2026-12-07T10:00:00Z',
+      customer: { id: 'pos-c-1', document_type: 'V', document_number: '19283746', legal_name: 'Carlos Pérez', phone: '04141112233', total_purchases_count: 1, total_purchases_usd: 58 },
+      lines: [{ product_id: 'wh-item-1', sku_snapshot: 'VELA-01', name_snapshot: 'Vela Vainilla', quantity: 2, unit_price_usd: 25, line_total_usd: 50 }],
+    });
+    assert.ok(p4Calls.some(([k, t]) => k === 'insert' && t === 'crm_customers'));
+    assert.ok(p4Calls.some(([k, t, v]) => k === 'insert' && t === 'crm_deals' && v.channel === 'pos' && v.stage === 'won'));
+    assert.ok(p4Calls.some(([k, t, v]) => k === 'upsert' && t === 'crm_orders' && v.channel === 'pos' && v.order_number === 'POS-VTA-0000099'));
+  });
+
+  await test('CRM Phase 5 covers recurring orders, predictive, campaigns gating, QR public capture, and webhooks', async () => {
+    const { createHmac } = require('node:crypto');
+    const sixtyDaysAgo = new Date(Date.now() - 60 * 86_400_000).toISOString();
+    const p5Calls = [];
+    const p5Db = {
+      tenants: [{ id: 'tA', slug: 'empresa-a', commercial_name: 'Empresa A', commercial_status: 'active' }],
+      tenant_memberships: [
+        { tenant_id: 'tA', auth_user_id: 'admin-a', role: 'tenant_admin', status: 'active' },
+      ],
+      role_permissions: [
+        { role_key: 'crm_client', permission: 'crm.portal.use', scope: 'tenant' },
+      ],
+      tenant_role_matrix: [],
+      tenant_features: [
+        {
+          tenant_id: 'tA',
+          feature_key: 'crm.suite',
+          enabled: true,
+          contracted: true,
+          config: {
+            functions: {
+              crm_auto_orders: true,
+              crm_predictive: true,
+              crm_campaigns: true,
+              crm_email_channel: false,
+              crm_capture_fairs: true,
+              crm_shopify_sync: true,
+              crm_conversations: true,
+            },
+          },
+        },
+      ],
+      crm_settings: [{ tenant_id: 'tA', catalog_source: 'warehouse', fair_access_policy: 'open', advisor_metrics_visibility: 'global' }],
+      crm_customers: [
+        { id: 'c-1', tenant_id: 'tA', name: 'Lucía', email: 'lucia@test.local', phone: '0414123', origin: 'shopify', purchases_count: 2, total_spent: 120, last_purchase_date: sixtyDaysAgo, consent: true },
+      ],
+      crm_orders: [
+        { id: 'o-1', tenant_id: 'tA', customer_id: 'c-1', status: 'entregado', created_at: new Date(Date.now() - 95 * 86_400_000).toISOString() },
+        { id: 'o-2', tenant_id: 'tA', customer_id: 'c-1', status: 'entregado', created_at: sixtyDaysAgo },
+      ],
+      crm_recurring_orders: [
+        { id: 'rec-1', tenant_id: 'tA', customer_id: 'c-1', customer_name: 'Lucía', product_id: 'p-1', product_name: 'Vela', quantity: 2, unit_price: 20, frequency_days: 30, status: 'active' },
+      ],
+      crm_campaigns: [
+        { id: '00000000-0000-4000-8000-0000000000c1', tenant_id: 'tA', name: 'Promo Email', channel: 'email', segment_filter: { segment: 'all' }, message_template: 'Hola {{nombre}}' },
+      ],
+      crm_integrations: [
+        { tenant_id: 'tA', shopify_enabled: true, shopify_store_domain: 'tienda.myshopify.com', shopify_webhook_secret: 'shpss_test', whatsapp_enabled: true, whatsapp_verify_token: 'wa_verify_123' },
+      ],
+    };
+    const p5Service = fakeDb(p5Db, p5Calls);
+    const p5Mocks = {
+      ...asRoleUser('admin-a', 'tenant_admin'),
+      '@/lib/supabase-server': { getSupabaseServerClient: () => ({}), getSupabaseServiceClient: () => p5Service },
+      '@/lib/resend-mail': { sendVoraMail: async () => 'accepted' },
+    };
+
+    // 1. Recurring order execution writes won deal, recurrente order, and updates next_execution_date
+    const execRes = await load('app/api/t/[slug]/crm/auto-orders/[id]/route.ts', p5Mocks).POST(postReq({}), { params: { slug: 'empresa-a', id: 'rec-1' } });
+    assert.equal(execRes.status, 200);
+    assert.ok(p5Calls.some(([k, t, v]) => k === 'insert' && t === 'crm_orders' && v.channel === 'recurrente'));
+    assert.ok(p5Calls.some(([k, t, v]) => k === 'insert' && t === 'crm_deals' && v.stage === 'won'));
+
+    // 2. Predictive computes empirical 35d cycle and high urgency (60d ago > 35d cycle)
+    const predRes = await load('app/api/t/[slug]/crm/predictive/route.ts', p5Mocks).GET(getReq(), ctx);
+    assert.equal(predRes.status, 200);
+    const predBody = await predRes.json();
+    assert.equal(predBody.predictions[0].avg_cycle_days, 35);
+    assert.equal(predBody.predictions[0].urgency, 'alta');
+
+    // 3. Campaign dispatch blocks email when crm_email_channel is false
+    const campRes = await load('app/api/t/[slug]/crm/campaigns/route.ts', p5Mocks).POST(
+      postReq({ action: 'dispatch', campaign_id: '00000000-0000-4000-8000-0000000000c1' }),
+      ctx,
+    );
+    assert.equal(campRes.status, 403);
+
+    // 4. Shopify webhook verifies HMAC signature
+    const shopifyRoute = load('app/api/webhooks/shopify/route.ts', p5Mocks);
+    const bodyStr = JSON.stringify({ id: 9991, name: '#1001', total_price: '45.00', currency: 'USD', email: 'lucia@test.local', line_items: [] });
+    const badWh = await shopifyRoute.POST(new Request('https://vora.venesoftca.com/api/webhooks/shopify', {
+      method: 'POST',
+      headers: { 'x-shopify-shop-domain': 'tienda.myshopify.com', 'x-shopify-hmac-sha256': 'bad' },
+      body: bodyStr,
+    }));
+    assert.equal(badWh.status, 401);
+    const validHmac = createHmac('sha256', 'shpss_test').update(bodyStr, 'utf8').digest('base64');
+    const goodWh = await shopifyRoute.POST(new Request('https://vora.venesoftca.com/api/webhooks/shopify', {
+      method: 'POST',
+      headers: { 'x-shopify-shop-domain': 'tienda.myshopify.com', 'x-shopify-hmac-sha256': validHmac },
+      body: bodyStr,
+    }));
+    assert.equal(goodWh.status, 200);
+
+    // 5. WhatsApp webhook challenge validates verify_token
+    const waRoute = load('app/api/integrations/whatsapp/webhook/route.ts', p5Mocks);
+    const badWa = await waRoute.GET(new NextRequest('https://vora.venesoftca.com/api/integrations/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=ch1'));
+    assert.equal(badWa.status, 403);
+    const goodWa = await waRoute.GET(new NextRequest('https://vora.venesoftca.com/api/integrations/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wa_verify_123&hub.challenge=ch1'));
+    assert.equal(goodWa.status, 200);
+    assert.equal(await goodWa.text(), 'ch1');
+
+    // 6. Public QR registration creates lead + customer
+    const pubReg = load('app/api/public/registro/[slug]/route.ts', p5Mocks);
+    const regRes = await pubReg.POST(postReq({ first_name: 'Sofía', phone: '04149998877', fair_name: 'Feria Caracas' }), ctx);
+    assert.equal(regRes.status, 201);
+    assert.ok(p5Calls.some(([k, t]) => k === 'insert' && t === 'crm_fair_submissions'));
+
+    // 7. Subdomain /registro/<slug> stays reachable publicly and blocks cross-tenant slug
+    const anonMw = load('middleware.ts', { '@supabase/ssr': { createServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) } }).middleware;
+    const mwReg = await anonMw(new NextRequest('https://empresa-a.vora.venesoftca.com/registro/empresa-a'));
+    assert.equal(mwReg.headers.get('x-middleware-next'), '1');
+    const mwRegCross = await anonMw(new NextRequest('https://empresa-a.vora.venesoftca.com/registro/otra'));
+    assert.equal(mwRegCross.status, 403);
+    const mwApiRegCross = await anonMw(new NextRequest('https://empresa-a.vora.venesoftca.com/api/public/registro/otra', { method: 'POST', body: '{}' }));
+    assert.equal(mwApiRegCross.status, 403);
+
+    // 8. Orders POST writes crm_orders and returns 201
+    const ordRes = await load('app/api/t/[slug]/crm/orders/route.ts', p5Mocks).POST(
+      postReq({ channel: 'directo', status: 'pendiente', total_amount: 85 }),
+      ctx,
+    );
+    assert.equal(ordRes.status, 201);
+    assert.ok(p5Calls.some(([k, t, v]) => k === 'insert' && t === 'crm_orders' && v.total_amount === 85));
+
+    // 9. Integrations GET masks secrets and PATCH ignores blank secrets
+    p5Db.crm_integrations = [
+      {
+        tenant_id: 'tA',
+        shopify_enabled: true,
+        shopify_store_domain: 'tienda.myshopify.com',
+        shopify_access_token: 'shpat_secret',
+        shopify_webhook_secret: 'shpss_test',
+        siigo_enabled: true,
+        siigo_access_key: 'siigo_key',
+        whatsapp_enabled: true,
+        whatsapp_access_token: 'wa_secret',
+        whatsapp_verify_token: 'wa_verify_123',
+      },
+    ];
+    const intRoute = load('app/api/t/[slug]/crm/integrations/route.ts', p5Mocks);
+    const intGet = await intRoute.GET(getReq(), ctx);
+    assert.equal(intGet.status, 200);
+    const intBody = await intGet.json();
+    assert.equal(intBody.integrations.has_shopify_token, true);
+    assert.equal(intBody.integrations.shopify_access_token, undefined);
+    assert.equal(intBody.integrations.whatsapp_access_token, undefined);
+
+    const patchReq = (b) => new NextRequest('https://vora.venesoftca.com/api/test', { method: 'PATCH', body: JSON.stringify(b) });
+    const intPatch = await intRoute.PATCH(patchReq({ shopify_store_domain: 'nueva.myshopify.com', shopify_access_token: '' }), ctx);
+    assert.equal(intPatch.status, 200);
+    assert.ok(p5Calls.some(([k, t, v]) => k === 'upsert' && t === 'crm_integrations' && v.shopify_access_token === undefined));
+
+    // 10. crm_advisor cannot access integrations
+    const advMocks = {
+      ...asRoleUser('adv-a', 'crm_advisor'),
+      '@/lib/supabase-server': { getSupabaseServerClient: () => ({}), getSupabaseServiceClient: () => p5Service },
+    };
+    p5Db.tenant_memberships.push({ tenant_id: 'tA', auth_user_id: 'adv-a', role: 'crm_advisor', status: 'active' });
+    assert.equal((await load('app/api/t/[slug]/crm/integrations/route.ts', advMocks).GET(getReq(), ctx)).status, 403);
+
+    // 11. Portal self-service requires crm_client_portal enabled and works for crm_client
+    p5Db.tenant_memberships.push({ tenant_id: 'tA', auth_user_id: 'client-a', role: 'crm_client', status: 'active' });
+    const clientMocks = {
+      ...asRoleUser('client-a', 'crm_client'),
+      '@/lib/supabase-server': { getSupabaseServerClient: () => ({}), getSupabaseServiceClient: () => p5Service },
+    };
+    const portalRoute = load('app/api/t/[slug]/crm/portal/route.ts', clientMocks);
+    assert.equal((await portalRoute.GET(getReq(), ctx)).status, 403);
+    p5Db.tenant_features[0].config.functions.crm_client_portal = true;
+    p5Db.warehouse_items = [];
+    p5Db.pos_products = [];
+    assert.equal((await portalRoute.GET(getReq(), ctx)).status, 200);
+  });
+
+  await test('Phase 6 legacy CRM routes redirect to /t/[slug]/crm/*', async () => {
+    const legacyRedirects = [
+      ['customers', '/t/pepito/crm/customers'],
+      ['sales', '/t/pepito/crm/sales'],
+      ['tasks', '/t/pepito/crm/tasks'],
+      ['segments', '/t/pepito/crm/segments'],
+      ['orders', '/t/pepito/crm/orders'],
+      ['capture', '/t/pepito/crm/capture'],
+      ['products', '/t/pepito/crm/products'],
+      ['conversations', '/t/pepito/crm/conversations'],
+      ['campaigns', '/t/pepito/crm/campaigns'],
+      ['predictive', '/t/pepito/crm/predictive'],
+      ['shopify', '/t/pepito/crm/integrations'],
+      ['siigo', '/t/pepito/crm/integrations'],
+      ['store', '/t/pepito/crm/integrations'],
+    ];
+    for (const [legacy, expected] of legacyRedirects) {
+      let target = null;
+      const page = load(`app/t/[slug]/${legacy}/page.tsx`, {
+        'next/navigation': {
+          redirect: (to) => {
+            target = to;
+            throw new Error(`NEXT_REDIRECT;${to}`);
+          },
+        },
+      }).default;
+      assert.throws(() => page({ params: { slug: 'pepito' } }), /NEXT_REDIRECT/);
+      assert.equal(target, expected);
+    }
   });
 }
 

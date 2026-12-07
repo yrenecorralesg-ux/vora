@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import {
+  Briefcase,
   LayoutDashboard,
   Users,
   Store,
@@ -52,22 +53,23 @@ const PosBadgeIcon = () => <span className="font-mono text-[10px] font-bold">POS
 
 export const ALL_CRM_MODULES: CrmNavItem[] = [
   { featureKey: 'commerce.pos', label: 'VORA POS', href: '/t/[slug]/pos', icon: PosBadgeIcon },
+  { featureKey: 'crm.suite', label: 'VORA CRM', href: '/t/[slug]/crm', icon: Briefcase },
   { featureKey: 'crm.dashboard', label: 'Resumen', href: '/t/[slug]', icon: LayoutDashboard },
-  { featureKey: 'crm.customers', label: 'Clientes', href: '/t/[slug]/customers', icon: Users },
-  { featureKey: 'capture.fairs', label: 'Captura en feria', href: '/t/[slug]/capture', icon: Store },
-  { featureKey: 'crm.segments', label: 'Segmentos', href: '/t/[slug]/segments', icon: PieChart },
-  { featureKey: 'chatbot.guided_web', label: 'Conversaciones', href: '/t/[slug]/conversations', icon: MessageSquare },
-  { featureKey: 'integration.shopify', label: 'Tienda virtual', href: '/t/[slug]/store', icon: ShoppingBag },
-  { featureKey: 'crm.orders', label: 'Pedidos', href: '/t/[slug]/orders', icon: ShoppingCart },
-  { featureKey: 'crm.products', label: 'Productos', href: '/t/[slug]/products', icon: Package },
-  { featureKey: 'crm.sales', label: 'Ventas', href: '/t/[slug]/sales', icon: TrendingUp },
-  { featureKey: 'crm.tasks', label: 'Seguimiento', href: '/t/[slug]/tasks', icon: ListTodo },
-  { featureKey: 'crm.campaigns', label: 'Campañas', href: '/t/[slug]/campaigns', icon: Megaphone },
-  { featureKey: 'analytics.repurchase_pilot', label: 'Predictivo', href: '/t/[slug]/predictive', icon: Sparkles },
+  { featureKey: 'crm.customers', label: 'Clientes', href: '/t/[slug]/crm/customers', icon: Users },
+  { featureKey: 'capture.fairs', label: 'Captura en feria', href: '/t/[slug]/crm/capture', icon: Store },
+  { featureKey: 'crm.segments', label: 'Segmentos', href: '/t/[slug]/crm/segments', icon: PieChart },
+  { featureKey: 'chatbot.guided_web', label: 'Conversaciones', href: '/t/[slug]/crm/conversations', icon: MessageSquare },
+  { featureKey: 'integration.shopify', label: 'Tienda virtual', href: '/t/[slug]/crm/integrations', icon: ShoppingBag },
+  { featureKey: 'crm.orders', label: 'Pedidos', href: '/t/[slug]/crm/orders', icon: ShoppingCart },
+  { featureKey: 'crm.products', label: 'Productos', href: '/t/[slug]/crm/products', icon: Package },
+  { featureKey: 'crm.sales', label: 'Ventas', href: '/t/[slug]/crm/sales', icon: TrendingUp },
+  { featureKey: 'crm.tasks', label: 'Seguimiento', href: '/t/[slug]/crm/tasks', icon: ListTodo },
+  { featureKey: 'crm.campaigns', label: 'Campañas', href: '/t/[slug]/crm/campaigns', icon: Megaphone },
+  { featureKey: 'analytics.repurchase_pilot', label: 'Predictivo', href: '/t/[slug]/crm/predictive', icon: Sparkles },
   // — Warehouse —
   { featureKey: 'warehouse.inventory', label: 'Inventario', href: '/t/[slug]/warehouse', icon: Warehouse },
   { featureKey: 'warehouse.suppliers', label: 'Proveedores', href: '/t/[slug]/warehouse/suppliers', icon: Truck },
-  { featureKey: 'integration.siigo', label: 'Facturación SIIGO', href: '/t/[slug]/siigo', icon: FileText },
+  { featureKey: 'integration.siigo', label: 'Facturación SIIGO', href: '/t/[slug]/crm/integrations', icon: FileText },
 ];
 
 export function CrmSidebar({

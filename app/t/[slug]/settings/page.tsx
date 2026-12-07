@@ -86,22 +86,26 @@ export default async function SettingsPage({
 
   const supabase = service;
 
-  const { data: branding } = await supabase
-    .from('tenant_branding')
-    .select('primary_color, secondary_color, accent_color, logo_url, favicon_url, font_family')
-    .eq('tenant_id', tenant?.id ?? '')
-    .maybeSingle();
-
-  const { data: featureRows } = await supabase
-    .from('tenant_features')
-    .select('feature_key, enabled, contracted, config, features ( name, category )')
-    .eq('tenant_id', tenant?.id ?? '');
-
-  const { data: plan } = await supabase
-    .from('plans')
-    .select('name')
-    .eq('id', tenant?.plan_id ?? '')
-    .maybeSingle();
+  const [{ data: branding }, { data: featureRows }, { data: catalogRows }, { data: plan }] = await Promise.all([
+    supabase
+      .from('tenant_branding')
+      .select('primary_color, secondary_color, accent_color, logo_url, favicon_url, font_family')
+      .eq('tenant_id', tenant?.id ?? '')
+      .maybeSingle(),
+    supabase
+      .from('tenant_features')
+      .select('feature_key, enabled, contracted, config, features ( name, category )')
+      .eq('tenant_id', tenant?.id ?? ''),
+    supabase
+      .from('features')
+      .select('key, name, description, category, implementation_status, sort_order, available_functions')
+      .order('sort_order', { ascending: true }),
+    supabase
+      .from('plans')
+      .select('name')
+      .eq('id', tenant?.plan_id ?? '')
+      .maybeSingle(),
+  ]);
 
   const features = ((featureRows ?? []) as unknown as FeatureRow[]).map((f) => ({
     ...f,
@@ -190,6 +194,7 @@ export default async function SettingsPage({
       <TenantModulesConfig
         slug={params.slug}
         initialFeatures={(featureRows ?? []) as any}
+        catalogFeatures={(catalogRows ?? []) as any}
       />
 
       {/* Plan */}

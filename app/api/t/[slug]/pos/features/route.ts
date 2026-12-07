@@ -44,9 +44,11 @@ export async function GET(
       defaultFuncs[fn.key] = fn.defaultEnabled;
     }
 
-    // Warehouse activo: el menú "Inventario" del POS abre el módulo en lugar de la vista demo.
+    // Warehouse / CRM activos: habilitan accesos cruzados en la barra lateral.
     const whFeature = (tfRows || []).find((f) => f.feature_key === 'warehouse.inventory');
     const isWarehouseEnabled = Boolean(whFeature?.enabled);
+    const crmFeature = (tfRows || []).find((f) => f.feature_key === 'crm.suite');
+    const isCrmEnabled = Boolean(crmFeature?.enabled);
     // Política efectiva y origen del catálogo (misma regla que aplica el servidor al vender).
     const posConfig = await loadPosConfig(supabase, tenant.id);
     const stockPolicy = posConfig.stockPolicy;
@@ -67,6 +69,7 @@ export async function GET(
       branding: rawBranding || null,
       is_module_enabled: isModuleEnabled,
       is_warehouse_enabled: isWarehouseEnabled,
+      is_crm_enabled: isCrmEnabled,
       stock_policy: stockPolicy,
       catalog_source: posConfig.catalogSource,
       functions: finalFunctions,

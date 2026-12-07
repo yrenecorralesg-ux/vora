@@ -71,6 +71,9 @@ export default async function TenantDashboardPage({
         if (active('warehouse.inventory') && !active('crm.dashboard') && canAccessModule(member?.role, 'warehouse')) {
           redirect(`/t/${params.slug}/warehouse`);
         }
+        if (active('crm.suite') && canAccessModule(member?.role, 'crm')) {
+          redirect(`/t/${params.slug}/crm`);
+        }
         // Acceso de cliente: mantiene las comprobaciones de estado, membresía y contratación.
         await requireTenantFeature(params.slug, 'crm.dashboard');
       }

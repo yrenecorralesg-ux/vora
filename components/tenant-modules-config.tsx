@@ -19,19 +19,70 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { CRM_MODULES_CATALOG } from '@/lib/modules-config';
 import { cn } from '@/lib/utils';
 
+export interface CatalogFeatureRow {
+  key: string;
+  name: string;
+  description: string;
+  category: string;
+  implementation_status: string;
+  sort_order?: number;
+  available_functions?: Array<{
+    key: string;
+    name: string;
+    description?: string;
+    default_enabled?: boolean;
+  }>;
+}
+
 export function TenantModulesConfig({
   slug,
   initialFeatures,
+  catalogFeatures,
 }: {
   slug: string;
   initialFeatures: Array<{ feature_key: string; enabled: boolean; contracted?: boolean; config?: any }>;
+  catalogFeatures?: CatalogFeatureRow[];
 }) {
   const router = useRouter();
 
   const [featuresList, setFeaturesList] = useState(() => {
-    const catalogKeys = Object.keys(CRM_MODULES_CATALOG);
     const existingMap = new Map(initialFeatures.map((f) => [f.feature_key, f]));
+    const dbCatalog = (catalogFeatures ?? []).filter((f) => {
+      if (f.key === 'crm.dashboard') return false;
+      const existing = existingMap.get(f.key);
+      if (f.implementation_status === 'unavailable' && !existing?.contracted && !existing?.enabled) {
+        return false;
+      }
+      return true;
+    });
 
+    if (dbCatalog.length > 0) {
+      return dbCatalog.map((row) => {
+        const existing = existingMap.get(row.key);
+        const fallback = CRM_MODULES_CATALOG[row.key];
+        const dbFuncs = (row.available_functions ?? []).map((fn) => ({
+          key: fn.key,
+          name: fn.name,
+          description: fn.description ?? '',
+          defaultEnabled: fn.default_enabled ?? true,
+        }));
+        const functions = dbFuncs.length > 0 ? dbFuncs : (fallback?.functions ?? []);
+        const cfg = existing?.config ?? { functions: {} };
+        return {
+          key: row.key,
+          name: row.name || fallback?.name || row.key,
+          category: row.category || fallback?.category || 'crm',
+          description: row.description || fallback?.description || '',
+          implementationStatus: row.implementation_status || 'implemented',
+          enabled: existing?.enabled ?? false,
+          contracted: existing?.contracted !== false && Boolean(existing),
+          config: cfg,
+          functions,
+        };
+      });
+    }
+
+    const catalogKeys = Object.keys(CRM_MODULES_CATALOG);
     return catalogKeys.map((key) => {
       const existing = existingMap.get(key);
       const catalogItem = CRM_MODULES_CATALOG[key];
@@ -42,6 +93,7 @@ export function TenantModulesConfig({
         name: catalogItem?.name ?? key,
         category: catalogItem?.category ?? 'crm',
         description: catalogItem?.description ?? '',
+        implementationStatus: 'implemented',
         enabled: existing?.enabled ?? false,
         contracted: existing?.contracted !== false && Boolean(existing),
         config: cfg,
@@ -123,16 +175,20 @@ export function TenantModulesConfig({
   }
 
   async function handleToggleAllModules(newEnabled: boolean) {
-    const contractedList = featuresList.filter((f) => f.contracted);
-    if (!contractedList.length) return;
+    const toggleableList = featuresList.filter(
+      (f) => f.contracted && f.implementationStatus === 'implemented',
+    );
+    if (!toggleableList.length) return;
     const previous = featuresList;
     setFeedback(null);
     setFeaturesList((prev) =>
-      prev.map((f) => (f.contracted ? { ...f, enabled: newEnabled } : f)),
+      prev.map((f) =>
+        f.contracted && f.implementationStatus === 'implemented' ? { ...f, enabled: newEnabled } : f,
+      ),
     );
     try {
       await Promise.all(
-        contractedList.map((f) =>
+        toggleableList.map((f) =>
           patchModule(f.key, newEnabled, f.config ?? { functions: {} }),
         ),
       );
@@ -247,6 +303,11 @@ export function TenantModulesConfig({
                     <Badge variant="outline" className="text-[10px] font-mono capitalize">
                       {f.category}
                     </Badge>
+                    {f.implementationStatus !== 'implemented' && (
+                      <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-200 bg-amber-50">
+                        Planificado
+                      </Badge>
+                    )}
                     {!f.contracted && (
                       <Badge variant="secondary" className="text-[10px]">
                         No contratado
@@ -271,7 +332,7 @@ export function TenantModulesConfig({
                     <Loader2 className="h-4 w-4 animate-spin text-[#5136db]" />
                   ) : (
                     <Switch
-                      disabled={!f.contracted}
+                      disabled={!f.contracted || f.implementationStatus !== 'implemented'}
                       checked={f.enabled}
                       onCheckedChange={(checked) => handleToggleModule(f.key, checked)}
                     />

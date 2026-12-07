@@ -73,7 +73,7 @@ export async function PATCH(
   // Un módulo planificado no puede activarse aún.
   const { data: catalogFeature, error: catalogError } = await service
     .from('features')
-    .select('implementation_status')
+    .select('implementation_status, available_functions')
     .eq('key', feature_key)
     .maybeSingle();
   if (catalogError)
@@ -91,6 +91,22 @@ export async function PATCH(
       { error: 'Este módulo todavía está planificado y no puede activarse.' },
       { status: 409 },
     );
+  }
+
+  const rawFunctions = (catalogFeature as { available_functions?: Array<{ key: string }> }).available_functions;
+  const incomingFuncs =
+    config && typeof config === 'object' && (config as Record<string, unknown>).functions
+      ? ((config as Record<string, unknown>).functions as Record<string, unknown>)
+      : null;
+  if (incomingFuncs && Array.isArray(rawFunctions) && rawFunctions.length > 0) {
+    const allowedKeys = new Set(rawFunctions.map((fn) => fn.key));
+    const invalidKey = Object.keys(incomingFuncs).find((k) => !allowedKeys.has(k));
+    if (invalidKey) {
+      return NextResponse.json(
+        { error: `Función no reconocida (${invalidKey}) para ${feature_key}.` },
+        { status: 400 },
+      );
+    }
   }
 
   const { data: assignment } = await service

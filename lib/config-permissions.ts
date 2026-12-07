@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export interface ConfigurableRoleDef {
   key: string;
   label: string;
-  group: 'empresa' | 'pos' | 'warehouse';
+  group: 'empresa' | 'pos' | 'warehouse' | 'crm';
   locked?: boolean;
 }
 
@@ -19,12 +19,15 @@ export const CONFIGURABLE_ROLES: ConfigurableRoleDef[] = [
   { key: 'wh_clerk', label: 'Almacenista (Warehouse)', group: 'warehouse' },
   { key: 'wh_scanner', label: 'Operador de Escaneo (Warehouse)', group: 'warehouse' },
   { key: 'wh_auditor', label: 'Auditor de Almacén (Warehouse)', group: 'warehouse' },
-  { key: 'member', label: 'Miembro estándar CRM', group: 'empresa' },
+  { key: 'crm_admin', label: 'Administrador CRM', group: 'crm' },
+  { key: 'crm_supervisor', label: 'Supervisor Comercial (CRM)', group: 'crm' },
+  { key: 'crm_advisor', label: 'Asesor Comercial (CRM)', group: 'crm' },
+  { key: 'member', label: 'Miembro estándar CRM', group: 'crm' },
 ];
 
 export const VALID_CONFIG_ROLE_KEYS = new Set(CONFIGURABLE_ROLES.map((r) => r.key));
 
-export const DEFAULT_CONFIG_ALLOWED_ROLES = ['tenant_admin', 'pos_store_admin', 'wh_manager'];
+export const DEFAULT_CONFIG_ALLOWED_ROLES = ['tenant_admin', 'pos_store_admin', 'wh_manager', 'crm_admin'];
 
 export const CONFIG_PRESETS = [
   {
@@ -34,13 +37,13 @@ export const CONFIG_PRESETS = [
   },
   {
     id: 'admins',
-    label: 'Administradores (Empresa, Tienda y Almacén)',
-    roles: ['tenant_admin', 'pos_store_admin', 'wh_manager'],
+    label: 'Administradores (Empresa, POS, Almacén y CRM)',
+    roles: ['tenant_admin', 'pos_store_admin', 'wh_manager', 'crm_admin'],
   },
   {
     id: 'admins_supervisors',
     label: 'Administradores y Supervisores',
-    roles: ['tenant_admin', 'pos_store_admin', 'pos_supervisor', 'wh_manager', 'wh_supervisor'],
+    roles: ['tenant_admin', 'pos_store_admin', 'pos_supervisor', 'wh_manager', 'wh_supervisor', 'crm_admin', 'crm_supervisor'],
   },
 ] as const;
 

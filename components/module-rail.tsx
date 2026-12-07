@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft, ShoppingCart, Warehouse } from 'lucide-react';
+import { ArrowLeft, Briefcase, ShoppingCart, Warehouse } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isFullCrossModuleRole } from '@/lib/role-modules';
 
@@ -36,6 +36,7 @@ export function ModuleRail({
   const pathname = usePathname();
   if (!isSuperAdmin && !isFullCrossModuleRole(userRole)) return null;
   const modules: ModuleEntry[] = [
+    { key: 'crm.suite', label: 'CRM', title: 'VORA CRM · Gestión Comercial', href: `/t/${slug}/crm`, icon: Briefcase, enabled: enabledFeatures.includes('crm.suite') },
     { key: 'commerce.pos', label: 'POS', title: 'VORA POS · Punto de venta', href: `/t/${slug}/pos`, icon: ShoppingCart, enabled: enabledFeatures.includes('commerce.pos') },
     { key: 'warehouse.inventory', label: 'Warehouse', title: 'VORA Warehouse · Inventario', href: `/t/${slug}/warehouse`, icon: Warehouse, enabled: enabledFeatures.includes('warehouse.inventory') },
   ].filter((m) => m.enabled || isSuperAdmin);

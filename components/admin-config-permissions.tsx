@@ -20,10 +20,11 @@ export interface TenantConfigRoleOption {
   isCustom?: boolean;
 }
 
-const GROUP_LABELS: Record<'empresa' | 'pos' | 'warehouse', string> = {
-  empresa: 'Empresa / CRM',
+const GROUP_LABELS: Record<'empresa' | 'pos' | 'warehouse' | 'crm', string> = {
+  empresa: 'Empresa',
   pos: 'Punto de Venta (POS)',
   warehouse: 'Inventario (Warehouse)',
+  crm: 'VORA CRM',
 };
 
 export function AdminConfigPermissionsCard({
@@ -176,8 +177,8 @@ export function AdminConfigPermissionsCard({
         </div>
 
         {/* Lista de roles agrupados */}
-        <div className="grid gap-4 md:grid-cols-3">
-          {(['empresa', 'pos', 'warehouse'] as const).map((group) => {
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          {(['empresa', 'pos', 'warehouse', 'crm'] as const).map((group) => {
             const items = CONFIGURABLE_ROLES.filter((r) => r.group === group);
             return (
               <div key={group} className="rounded-xl border bg-muted/20 p-3.5 space-y-2.5">

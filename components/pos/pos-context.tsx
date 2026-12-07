@@ -304,6 +304,7 @@ interface PosContextType {
   // Feature Flags
   isModuleEnabled: boolean;
   isWarehouseEnabled: boolean;
+  isCrmEnabled: boolean;
   posFeatures: Record<string, boolean>;
   isFuncActive: (funcKey: string) => boolean;
   reloadTenantFeatures: () => Promise<void>;
@@ -482,6 +483,7 @@ export function PosProvider({
   // Modularidad & Feature Flags
   const [isModuleEnabled, setIsModuleEnabled] = useState<boolean>(true);
   const [isWarehouseEnabled, setIsWarehouseEnabled] = useState<boolean>(false);
+  const [isCrmEnabled, setIsCrmEnabled] = useState<boolean>(false);
   const [stockPolicy, setStockPolicy] = useState<'warn_and_allow' | 'strict_block' | 'allow_unrestricted'>('strict_block');
   const [products, setProducts] = useState<PosProduct[]>([]);
   const [categories, setCategories] = useState<PosCategory[]>([]);
@@ -883,6 +885,7 @@ export function PosProvider({
         if (data.tenant_id) setTenantId(data.tenant_id);
         setIsModuleEnabled(Boolean(data.is_module_enabled));
         setIsWarehouseEnabled(Boolean(data.is_warehouse_enabled));
+        setIsCrmEnabled(Boolean(data.is_crm_enabled));
         if (data.stock_policy) setStockPolicy(data.stock_policy);
         if (data.tenant_name) setTenantName(data.tenant_name);
         if (data.currency) setTenantCurrency(data.currency);
@@ -2682,6 +2685,7 @@ export function PosProvider({
         scanBarcode,
         isModuleEnabled,
         isWarehouseEnabled,
+        isCrmEnabled,
         posFeatures,
         isFuncActive,
         reloadTenantFeatures,

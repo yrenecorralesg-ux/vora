@@ -2,11 +2,11 @@
 
 import { usePathname } from 'next/navigation';
 
-/** Devuelve true si la ruta pertenece a un módulo con barra lateral propia (POS o Warehouse) o al login aislado. */
+/** Devuelve true si la ruta pertenece a un módulo con barra lateral propia (POS, Warehouse o CRM) o al login aislado. */
 export function isOwnShellPath(pathname: string, slug: string): boolean {
   // En subdominio la URL visible no lleva el prefijo /t/<slug>.
   const path = pathname.startsWith(`/t/${slug}`) ? pathname.slice(`/t/${slug}`.length) || '/' : pathname;
-  return ['/pos', '/warehouse', '/login'].some((p) => path === p || path.startsWith(`${p}/`));
+  return ['/pos', '/warehouse', '/crm', '/login'].some((p) => path === p || path.startsWith(`${p}/`));
 }
 
 /**

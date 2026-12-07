@@ -23,8 +23,18 @@ export async function middleware(request: NextRequest) {
     return new NextResponse('Sin acceso.', { status: 403 });
   if (
     slug &&
+    ((pathname.startsWith('/registro/') &&
+      pathname !== `/registro/${slug}` &&
+      !pathname.startsWith(`/registro/${slug}/`)) ||
+      (pathname.startsWith('/api/public/registro/') &&
+        pathname !== `/api/public/registro/${slug}`))
+  )
+    return new NextResponse('Sin acceso.', { status: 403 });
+  if (
+    slug &&
     !pathname.startsWith('/api/') &&
     !pathname.startsWith('/auth/') &&
+    !pathname.startsWith('/registro/') &&
     pathname !== '/login' &&
     pathname !== '/access-pending' &&
     pathname !== '/select-tenant'

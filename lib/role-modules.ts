@@ -25,7 +25,17 @@ export const WAREHOUSE_MODULE_ROLES = new Set([
 export const CRM_MODULE_ROLES = new Set([
   'super_admin',
   'tenant_admin',
+  'crm_admin',
+  'crm_supervisor',
+  'crm_advisor',
+  'crm_client',
   'member',
+]);
+
+export const CRM_DEDICATED_ROLES = new Set([
+  'crm_admin',
+  'crm_supervisor',
+  'crm_advisor',
 ]);
 
 const POS_STAFF_MGMT_ROLES = new Set([
@@ -66,6 +76,8 @@ export function homePathForRole(slug: string, role: string | null | undefined): 
   if (role && !isFullCrossModuleRole(role)) {
     if (canAccessModule(role, 'pos')) return `/t/${slug}/pos`;
     if (canAccessModule(role, 'warehouse')) return `/t/${slug}/warehouse`;
+    if (role === 'crm_client') return `/t/${slug}/crm/portal`;
+    if (CRM_DEDICATED_ROLES.has(role)) return `/t/${slug}/crm`;
   }
   return `/t/${slug}`;
 }

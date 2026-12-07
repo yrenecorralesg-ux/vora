@@ -21,6 +21,10 @@ const createUserSchema = z.object({
     'wh_clerk',
     'wh_scanner',
     'wh_auditor',
+    'crm_admin',
+    'crm_supervisor',
+    'crm_advisor',
+    'crm_client',
     'member',
   ]),
 });

@@ -28,6 +28,8 @@ async function main(){
  assert.equal(await redirectTo(),'/t/test1/pos');
  features=[{feature_key:'warehouse.inventory',enabled:true,contracted:true,features:{name:'Inventario',description:''}}];
  assert.equal(await redirectTo(),'/t/test1/warehouse');
+ features=[dashboardFeature,{feature_key:'crm.suite',enabled:true,contracted:true,features:{name:'VORA CRM',description:''}}];
+ assert.equal(await redirectTo(),'/t/test1/crm');
  features=[dashboardFeature,{feature_key:'commerce.pos',enabled:false,contracted:true,features:{name:'POS',description:''}}];
  checks=0;result=await page(args);assert.equal(result.type,preview);assert.equal(checks,1);
  features=[dashboardFeature];checks=0;

@@ -42,6 +42,10 @@ const PREDEFINED_ROLES = [
   { value: 'wh_clerk', label: 'Almacenista (Warehouse)', badge: 'Almacenista' },
   { value: 'wh_scanner', label: 'Operador de Escaneo (Warehouse)', badge: 'Escaneo' },
   { value: 'wh_auditor', label: 'Auditor de Almacén (Warehouse)', badge: 'Almacén Auditor' },
+  { value: 'crm_admin', label: 'Administrador CRM', badge: 'CRM Admin' },
+  { value: 'crm_supervisor', label: 'Supervisor Comercial (CRM)', badge: 'CRM Super' },
+  { value: 'crm_advisor', label: 'Asesor Comercial (CRM)', badge: 'CRM Asesor' },
+  { value: 'crm_client', label: 'Cliente Portal (CRM)', badge: 'Cliente' },
   { value: 'member', label: 'Miembro estándar CRM', badge: 'CRM' },
 ];
 
@@ -90,6 +94,10 @@ export function TenantUsersPanel({
     wh_clerk: 'Almacenista',
     wh_scanner: 'Operador de Escaneo',
     wh_auditor: 'Auditor de Almacén',
+    crm_admin: 'Administrador CRM',
+    crm_supervisor: 'Supervisor Comercial CRM',
+    crm_advisor: 'Asesor Comercial CRM',
+    crm_client: 'Cliente Portal CRM',
     member: 'Miembro CRM',
   };
 

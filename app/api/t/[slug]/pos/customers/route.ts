@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-server';
 import { authorizeTenantModuleApi } from '@/lib/tenant-api-auth';
 import { mapCustomer } from '@/lib/pos/server';
+import { isCrmSuiteActive, upsertCrmCustomerFromPos } from '@/lib/crm/pos-sync';
 import type { PosCustomer } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -132,6 +133,10 @@ export async function POST(
 
     if (error) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+    }
+
+    if (created && (await isCrmSuiteActive(supabase, tenant.id))) {
+      await upsertCrmCustomerFromPos(supabase, tenant.id, created).catch(() => null);
     }
 
     return NextResponse.json({ ok: true, customer: created });

@@ -264,6 +264,9 @@ export function CoreServicesPanel({ tenantId }: { tenantId: string }) {
       {catalog.map((f) => {
         const a = rows.find((r) => r.feature_key === f.key);
         if (!a) return null;
+        if (f.implementation_status === 'unavailable' && !a.contracted && !a.enabled) {
+          return null;
+        }
         const totalFuncs = f.available_functions?.length ?? 0;
         const activeFuncsCount = (f.available_functions ?? []).filter(
           (fn) => a.config.functions?.[fn.key] ?? fn.default_enabled ?? false,
