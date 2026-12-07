@@ -57,7 +57,8 @@ export function TenantModulesConfig({
     });
 
     if (dbCatalog.length > 0) {
-      return dbCatalog.map((row) => {
+      const dbKeys = new Set(dbCatalog.map((r) => r.key));
+      const merged = dbCatalog.map((row) => {
         const existing = existingMap.get(row.key);
         const fallback = CRM_MODULES_CATALOG[row.key];
         const dbFuncs = (row.available_functions ?? []).map((fn) => ({
@@ -80,6 +81,22 @@ export function TenantModulesConfig({
           functions,
         };
       });
+      if (!dbKeys.has('crm.suite') && CRM_MODULES_CATALOG['crm.suite']) {
+        const crmItem = CRM_MODULES_CATALOG['crm.suite'];
+        const existing = existingMap.get('crm.suite');
+        merged.unshift({
+          key: 'crm.suite',
+          name: crmItem.name,
+          category: crmItem.category,
+          description: crmItem.description,
+          implementationStatus: 'implemented',
+          enabled: existing?.enabled ?? false,
+          contracted: existing?.contracted !== false && Boolean(existing),
+          config: existing?.config ?? { functions: {} },
+          functions: crmItem.functions,
+        });
+      }
+      return merged;
     }
 
     const catalogKeys = Object.keys(CRM_MODULES_CATALOG);
