@@ -115,8 +115,14 @@ export async function POST(
   const active = new Set(
     (current ?? []).filter((f) => f.enabled).map((f) => f.feature_key),
   );
-  for (const f of entries)
+  for (const f of entries) {
+    const item = byKey.get(f.feature_key);
+    if (item?.implementation_status === 'unavailable') {
+      f.enabled = false;
+      f.contracted = false;
+    }
     f.enabled ? active.add(f.feature_key) : active.delete(f.feature_key);
+  }
   for (const f of entries) {
     const item = byKey.get(f.feature_key);
     if (!item)
