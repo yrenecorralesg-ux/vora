@@ -30,6 +30,105 @@ export async function isModuleActive(
   return Boolean(data?.enabled && data?.contracted);
 }
 
+/**
+ * Recalcula de forma exacta purchases_count, total_spent y last_purchase_date
+ * de un cliente CRM sumando todas sus ventas ganadas (POS + CRM) sin doble conteo ni Math.max.
+ */
+export async function recalculateCustomerMetrics(
+  service: SupabaseClient,
+  tenantId: string,
+  customerId: string,
+  extra?: { favoriteProduct?: string | null },
+): Promise<void> {
+  const [{ data: wonDeals }, { data: validOrders }, { data: customer }] = await Promise.all([
+    service
+      .from('crm_deals')
+      .select('id, value, closed_at, created_at')
+      .eq('tenant_id', tenantId)
+      .eq('customer_id', customerId)
+      .eq('stage', 'won'),
+    service
+      .from('crm_orders')
+      .select('id, deal_id, total_amount, items, created_at')
+      .eq('tenant_id', tenantId)
+      .eq('customer_id', customerId)
+      .neq('status', 'cancelado'),
+    service
+      .from('crm_customers')
+      .select('favorite_product, last_purchase_date')
+      .eq('tenant_id', tenantId)
+      .eq('id', customerId)
+      .maybeSingle(),
+  ]);
+
+  const dealIds = new Set((wonDeals ?? []).map((d) => d.id));
+  const standaloneOrders = (validOrders ?? []).filter(
+    (o) => !o.deal_id || !dealIds.has(o.deal_id),
+  );
+
+  let count = 0;
+  let totalSpent = 0;
+  let latestMs = 0;
+  let latestIso: string | null = customer?.last_purchase_date ?? null;
+  if (latestIso) {
+    const parsed = Date.parse(latestIso);
+    if (Number.isFinite(parsed)) latestMs = parsed;
+  }
+
+  for (const d of wonDeals ?? []) {
+    count += 1;
+    totalSpent += num(d.value);
+    const ts = Date.parse(d.closed_at || d.created_at || '');
+    if (Number.isFinite(ts) && ts > latestMs) {
+      latestMs = ts;
+      latestIso = d.closed_at || d.created_at;
+    }
+  }
+
+  for (const o of standaloneOrders) {
+    count += 1;
+    totalSpent += num(o.total_amount);
+    const ts = Date.parse(o.created_at || '');
+    if (Number.isFinite(ts) && ts > latestMs) {
+      latestMs = ts;
+      latestIso = o.created_at;
+    }
+  }
+
+  let favorite = extra?.favoriteProduct || customer?.favorite_product || null;
+  if (!favorite && validOrders && validOrders.length > 0) {
+    const freq = new Map<string, number>();
+    for (const o of validOrders) {
+      const items = Array.isArray(o.items) ? (o.items as Array<{ name?: string; quantity?: number }>) : [];
+      for (const it of items) {
+        if (!it?.name) continue;
+        freq.set(it.name, (freq.get(it.name) ?? 0) + Math.max(1, num(it.quantity)));
+      }
+    }
+    let bestName: string | null = null;
+    let bestQty = 0;
+    freq.forEach((qty, name) => {
+      if (qty > bestQty) {
+        bestQty = qty;
+        bestName = name;
+      }
+    });
+    if (bestName) favorite = bestName;
+  }
+
+  await service
+    .from('crm_customers')
+    .update({
+      purchases_count: count,
+      total_spent: Math.round(totalSpent * 100) / 100,
+      last_purchase_date: latestIso,
+      favorite_product: favorite,
+      action_type: count > 1 ? 'seguimiento' : count === 1 ? 'bienvenida' : 'contactar',
+    })
+    .eq('tenant_id', tenantId)
+    .eq('id', customerId);
+}
+
 interface PosCustomerLike {
   id: string;
   document_type?: string | null;
@@ -66,7 +165,7 @@ export async function upsertCrmCustomerFromPos(
 
   const { data: byPos } = await service
     .from('crm_customers')
-    .select('id, purchases_count, total_spent, favorite_product, assigned_advisor_id, assigned_advisor_name')
+    .select('id, favorite_product, assigned_advisor_id, assigned_advisor_name')
     .eq('tenant_id', tenantId)
     .eq('pos_customer_id', posCust.id)
     .maybeSingle();
@@ -75,7 +174,7 @@ export async function upsertCrmCustomerFromPos(
   if (!match && posCust.email) {
     const { data: byEmail } = await service
       .from('crm_customers')
-      .select('id, purchases_count, total_spent, favorite_product, assigned_advisor_id, assigned_advisor_name')
+      .select('id, favorite_product, assigned_advisor_id, assigned_advisor_name')
       .eq('tenant_id', tenantId)
       .ilike('email', posCust.email.trim())
       .maybeSingle();
@@ -84,19 +183,14 @@ export async function upsertCrmCustomerFromPos(
   if (!match && posCust.phone) {
     const { data: byPhone } = await service
       .from('crm_customers')
-      .select('id, purchases_count, total_spent, favorite_product, assigned_advisor_id, assigned_advisor_name')
+      .select('id, favorite_product, assigned_advisor_id, assigned_advisor_name')
       .eq('tenant_id', tenantId)
       .eq('phone', posCust.phone.trim())
       .maybeSingle();
     match = byPhone;
   }
 
-  const posCount = num(posCust.total_purchases_count);
-  const posSpent = num(posCust.total_purchases_usd);
-
   if (match) {
-    const nextCount = Math.max(num(match.purchases_count), posCount);
-    const nextSpent = Math.max(num(match.total_spent), posSpent);
     await service
       .from('crm_customers')
       .update({
@@ -106,21 +200,20 @@ export async function upsertCrmCustomerFromPos(
         phone: posCust.phone?.trim() || undefined,
         document_number: docStr || undefined,
         address: posCust.fiscal_address?.trim() || undefined,
-        purchases_count: nextCount,
-        total_spent: nextSpent,
-        last_purchase_date: posCust.last_purchase_at || undefined,
         favorite_product: extra?.favoriteProduct || match.favorite_product || undefined,
         assigned_advisor_id: match.assigned_advisor_id ?? extra?.advisorId ?? null,
         assigned_advisor_name:
           match.assigned_advisor_name && match.assigned_advisor_name !== 'Sin asesor asignado'
             ? match.assigned_advisor_name
             : extra?.advisorName || 'Sin asesor asignado',
-        action_type: nextCount > 1 ? 'seguimiento' : 'bienvenida',
       })
       .eq('tenant_id', tenantId)
       .eq('id', match.id);
     return match.id;
   }
+
+  const posCount = num(posCust.total_purchases_count);
+  const posSpent = num(posCust.total_purchases_usd);
 
   const { data: inserted } = await service
     .from('crm_customers')
@@ -170,6 +263,15 @@ export async function syncPosSaleToCrm(
       : null;
 
     const clientName = sale.customer?.legal_name || 'Consumidor Final POS';
+    const items = (sale.lines ?? []).map((l) => ({
+      product_id: l.product_id,
+      sku: l.sku_snapshot,
+      name: l.name_snapshot,
+      quantity: num(l.quantity),
+      unit_price: num(l.unit_price_usd),
+      total: num(l.line_total_usd),
+    }));
+
     const dealPayload = {
       tenant_id: tenantId,
       customer_id: customerId,
@@ -203,15 +305,6 @@ export async function syncPosSaleToCrm(
       dealId = newDeal?.id ?? null;
     }
 
-    const items = (sale.lines ?? []).map((l) => ({
-      product_id: l.product_id,
-      sku: l.sku_snapshot,
-      name: l.name_snapshot,
-      quantity: num(l.quantity),
-      unit_price: num(l.unit_price_usd),
-      total: num(l.line_total_usd),
-    }));
-
     const orderNumber = `POS-${sale.sale_number}`;
     await service.from('crm_orders').upsert(
       {
@@ -231,6 +324,12 @@ export async function syncPosSaleToCrm(
       },
       { onConflict: 'tenant_id,order_number' },
     );
+
+    if (customerId) {
+      await recalculateCustomerMetrics(service, tenantId, customerId, {
+        favoriteProduct: topProduct,
+      });
+    }
   } catch (err) {
     console.warn('[crm/pos-sync] Error sincronizando venta POS -> CRM:', (err as Error).message);
   }
@@ -244,6 +343,13 @@ export async function syncPosReturnToCrm(
   if (!sale) return;
   try {
     if (!(await isCrmSuiteActive(service, tenantId))) return;
+    const { data: existingDeal } = await service
+      .from('crm_deals')
+      .select('id, customer_id')
+      .eq('tenant_id', tenantId)
+      .eq('pos_sale_id', sale.id)
+      .maybeSingle();
+
     if (sale.commercial_status === 'devuelta' || sale.commercial_status === 'anulada') {
       await Promise.all([
         service
@@ -257,6 +363,25 @@ export async function syncPosReturnToCrm(
           .eq('tenant_id', tenantId)
           .eq('pos_sale_id', sale.id),
       ]);
+    } else {
+      // Devolución parcial: actualizar valor neto del deal y del pedido CRM
+      const netTotal = Math.max(0, num(sale.total_usd));
+      await Promise.all([
+        service
+          .from('crm_orders')
+          .update({ total_amount: netTotal })
+          .eq('tenant_id', tenantId)
+          .eq('pos_sale_id', sale.id),
+        service
+          .from('crm_deals')
+          .update({ value: netTotal })
+          .eq('tenant_id', tenantId)
+          .eq('pos_sale_id', sale.id),
+      ]);
+    }
+
+    if (existingDeal?.customer_id) {
+      await recalculateCustomerMetrics(service, tenantId, existingDeal.customer_id);
     }
   } catch (err) {
     console.warn('[crm/pos-sync] Error sincronizando devolución POS -> CRM:', (err as Error).message);
@@ -352,4 +477,36 @@ export async function linkOrCreatePosCustomerFromCrm(
     .single();
 
   return data?.id ?? null;
+}
+
+/**
+ * Propaga cambios de contacto editados en CRM hacia pos_customers cuando existe vínculo.
+ */
+export async function syncCrmCustomerUpdateToPos(
+  service: SupabaseClient,
+  tenantId: string,
+  posCustomerId: string,
+  patch: {
+    name?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    address?: string | null;
+  },
+): Promise<void> {
+  try {
+    if (!(await isModuleActive(service, tenantId, 'commerce.pos'))) return;
+    const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.name) update.legal_name = patch.name.trim();
+    if (patch.phone !== undefined) update.phone = patch.phone?.trim() || null;
+    if (patch.email !== undefined) update.email = patch.email?.trim() || null;
+    if (patch.address !== undefined) update.fiscal_address = patch.address?.trim() || null;
+
+    await service
+      .from('pos_customers')
+      .update(update)
+      .eq('tenant_id', tenantId)
+      .eq('id', posCustomerId);
+  } catch (err) {
+    console.warn('[crm/pos-sync] Error propagando edición CRM -> POS:', (err as Error).message);
+  }
 }

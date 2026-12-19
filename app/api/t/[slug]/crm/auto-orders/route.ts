@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { auditCrm, authorizeCrm, crmDbErrorResponse } from '@/lib/crm/access';
 import { calculateNextExecutionDate } from '@/lib/crm/recurring';
 import { canSeeGlobalAdvisorMetrics, listTenantAdvisors } from '@/lib/crm/queries';
+import { loadCrmCatalog } from '@/lib/crm/catalog-bridge';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -48,15 +49,16 @@ export async function GET(
     query = query.or(`assigned_advisor_id.eq.${ctx.userId},assigned_advisor_id.is.null`);
   }
 
-  const [{ data, error }, customersRes, advisors] = await Promise.all([
+  const [{ data, error }, customersRes, advisors, catalog] = await Promise.all([
     query,
     ctx.service
       .from('crm_customers')
       .select('id, name, email, phone, address')
       .eq('tenant_id', ctx.tenantId)
       .order('name')
-      .limit(200),
+      .limit(300),
     listTenantAdvisors(ctx.service, ctx.tenantId),
+    loadCrmCatalog(ctx),
   ]);
 
   if (error) return crmDbErrorResponse(error, 'No se pudieron cargar los pedidos automáticos.');
@@ -66,6 +68,7 @@ export async function GET(
     orders: (data ?? []).map((o: any) => ({ ...o, unit_price: Number(o.unit_price ?? 0) })),
     customers: customersRes.data ?? [],
     advisors,
+    catalog: catalog.items,
   });
 }
 

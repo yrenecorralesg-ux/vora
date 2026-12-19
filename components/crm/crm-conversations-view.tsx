@@ -1,10 +1,33 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Loader2, MessageSquare, Plus, Send, UserCheck, X } from 'lucide-react';
+import Link from 'next/link';
+import {
+  CheckCircle2,
+  Loader2,
+  MessageSquare,
+  Plus,
+  Send,
+  ShoppingCart,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { CrmPageHeader } from '@/components/crm/crm-page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+
+const CONV_STATUS: Record<string, { label: string; className: string }> = {
+  bot: { label: 'Asistente', className: 'bg-sky-50 text-sky-700 border-sky-200' },
+  human: { label: 'En atención', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  closed: { label: 'Cerrada', className: 'bg-slate-100 text-slate-600 border-slate-200' },
+};
+
+const SENDER_LABELS: Record<string, string> = {
+  customer: 'Cliente',
+  bot: 'Asistente',
+  advisor: 'Asesor',
+};
 
 export function CrmConversationsView({ slug }: { slug: string }) {
   const [conversations, setConversations] = useState<any[]>([]);
@@ -60,11 +83,11 @@ export function CrmConversationsView({ slug }: { slug: string }) {
     }
   }
 
-  async function handleHandover(id: string) {
+  async function handleAction(action: 'handover' | 'close', id: string) {
     await fetch(`/api/t/${slug}/crm/conversations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'handover', conversation_id: id }),
+      body: JSON.stringify({ action, conversation_id: id }),
     });
     await load(id);
   }
@@ -86,122 +109,158 @@ export function CrmConversationsView({ slug }: { slug: string }) {
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E4E0D6] bg-white p-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--crm-primary,#144D37)]/10 text-[var(--crm-primary,#144D37)]">
-            <MessageSquare className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">Bandeja de Conversaciones</h1>
-            <p className="text-xs text-slate-500">Inbox multicanal (WhatsApp Cloud API, Web y QR) con traspaso a asesor</p>
-          </div>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => setShowNew(true)}
-          className="gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-white"
-        >
-          <Plus className="h-3.5 w-3.5" /> Nuevo chat
-        </Button>
-      </div>
+    <div className="space-y-4">
+      <CrmPageHeader
+        slug={slug}
+        title="Conversaciones"
+        subtitle="Atención centralizada de chats de WhatsApp, web y feria con control manual por asesor"
+        icon={<MessageSquare className="h-5 w-5" />}
+        onRefreshDone={() => void load(activeId)}
+        actions={
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setShowNew(true)}
+            className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+          >
+            <Plus className="h-3.5 w-3.5" /> Nueva conversación
+          </Button>
+        }
+      />
 
-      <div className="grid min-h-[460px] gap-4 lg:grid-cols-3">
+      <div className="grid min-h-[480px] gap-4 lg:grid-cols-3">
         <div className="rounded-2xl border border-[#E4E0D6] bg-white p-3">
-          <p className="mb-2 px-2 text-xs font-bold uppercase text-slate-400">Hilos ({conversations.length})</p>
+          <p className="mb-2 px-2 text-[11px] font-bold uppercase text-slate-400">
+            Chats ({conversations.length})
+          </p>
           {loading && conversations.length === 0 ? (
             <div className="flex items-center justify-center py-12 text-xs text-slate-500">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Cargando...
             </div>
           ) : conversations.length === 0 ? (
-            <p className="py-12 text-center text-xs text-slate-500">Sin conversaciones registradas.</p>
+            <p className="py-12 text-center text-xs text-slate-400">Sin conversaciones registradas.</p>
           ) : (
             <div className="space-y-1.5">
-              {conversations.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveId(c.id);
-                    void load(c.id);
-                  }}
-                  className={`w-full rounded-xl border p-3 text-left text-xs transition ${
-                    activeConv?.id === c.id
-                      ? 'border-[var(--crm-primary,#144D37)] bg-slate-50'
-                      : 'border-slate-100 hover:bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-900 truncate">{c.contact_name}</span>
-                    <Badge variant="outline" className="text-[9px] uppercase">{c.channel}</Badge>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>{c.external_contact || '—'}</span>
-                    {c.purchase_intent && (
-                      <Badge className="bg-amber-100 text-amber-800 border-0 text-[9px]">Intención compra</Badge>
-                    )}
-                  </div>
-                </button>
-              ))}
+              {conversations.map((c) => {
+                const st = CONV_STATUS[c.status] ?? CONV_STATUS.human;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveId(c.id);
+                      void load(c.id);
+                    }}
+                    className={`w-full rounded-xl border p-2.5 text-left text-xs transition ${
+                      activeConv?.id === c.id
+                        ? 'border-[var(--crm-primary,#144D37)] bg-[var(--crm-primary,#144D37)]/5'
+                        : 'border-slate-100 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-bold text-slate-900">{c.contact_name}</span>
+                      <Badge variant="outline" className={`text-[10px] ${st.className}`}>
+                        {st.label}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                      {c.external_contact || c.channel}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
 
-        <div className="lg:col-span-2 flex flex-col justify-between rounded-2xl border border-[#E4E0D6] bg-white p-4">
+        <div className="flex flex-col rounded-2xl border border-[#E4E0D6] bg-white p-4 lg:col-span-2">
           {!activeConv ? (
             <div className="flex flex-1 items-center justify-center text-xs text-slate-400">
               Selecciona una conversación para responder.
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between border-b pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
                   <p className="text-sm font-bold text-slate-900">{activeConv.contact_name}</p>
                   <p className="text-[11px] text-slate-500">
-                    {activeConv.channel.toUpperCase()} · Estado: {activeConv.status} · {activeConv.assigned_advisor_name || 'Sin asesor'}
+                    {activeConv.external_contact || 'Canal web'} ·{' '}
+                    {activeConv.assigned_advisor_name || 'Sin asesor asignado'}
                   </p>
                 </div>
-                {activeConv.status === 'bot' && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handleHandover(activeConv.id)}
-                    className="gap-1.5 rounded-xl text-xs"
-                  >
-                    <UserCheck className="h-3.5 w-3.5" /> Tomar conversación
-                  </Button>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeConv.customer_id && (
+                    <Link
+                      href={`/t/${slug}/crm/orders?new=1&customer_id=${encodeURIComponent(activeConv.customer_id)}`}
+                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <ShoppingCart className="h-3.5 w-3.5" /> Crear pedido
+                    </Link>
+                  )}
+                  {activeConv.status === 'bot' && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleAction('handover', activeConv.id)}
+                      className="h-8 gap-1 rounded-xl text-[11px]"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" /> Tomar control manual
+                    </Button>
+                  )}
+                  {activeConv.status !== 'closed' && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleAction('close', activeConv.id)}
+                      className="h-8 gap-1 rounded-xl text-[11px] text-slate-600"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Cerrar chat
+                    </Button>
+                  )}
+                </div>
               </div>
 
-              <div className="my-4 flex-1 space-y-2.5 overflow-y-auto max-h-[340px] pr-1">
-                {messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-xs ${
-                      m.direction === 'inbound'
-                        ? 'bg-slate-100 text-slate-900'
-                        : m.direction === 'system'
-                          ? 'mx-auto bg-amber-50 text-amber-800 text-center'
-                          : 'ml-auto bg-[var(--crm-primary,#144D37)] text-white'
-                    }`}
-                  >
-                    <p>{m.body}</p>
-                    <p className="mt-1 text-[9px] opacity-70">{m.sender_type} · {String(m.created_at).slice(11, 16)}</p>
-                  </div>
-                ))}
+              <div className="my-3 flex-1 space-y-2.5 overflow-y-auto max-h-[340px] pr-1">
+                {messages.map((m) => {
+                  const isOutbound = m.direction === 'outbound';
+                  return (
+                    <div
+                      key={m.id}
+                      className={`flex ${isOutbound ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div
+                        className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs ${
+                          isOutbound
+                            ? 'bg-[var(--crm-primary,#144D37)] text-white'
+                            : 'bg-slate-100 text-slate-800'
+                        }`}
+                      >
+                        <p className="text-[10px] opacity-70 mb-0.5">
+                          {SENDER_LABELS[m.sender_type] ?? 'Mensaje'}
+                        </p>
+                        <p className="whitespace-pre-wrap">{m.body}</p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <form onSubmit={sendReply} className="flex gap-2 border-t pt-3">
+              <form onSubmit={sendReply} className="flex items-center gap-2 border-t border-slate-100 pt-3">
                 <Input
-                  placeholder="Escribe una respuesta..."
+                  placeholder="Escribe una respuesta para el cliente..."
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}
-                  className="h-10 rounded-xl text-xs"
+                  className="h-9 flex-1 rounded-xl text-xs"
                 />
-                <Button type="submit" disabled={sending} className="h-10 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-white">
-                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={sending || !reply.trim()}
+                  className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] px-3.5 text-xs text-white"
+                >
+                  {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
                   Enviar
                 </Button>
               </form>
@@ -211,31 +270,49 @@ export function CrmConversationsView({ slug }: { slug: string }) {
       </div>
 
       {showNew && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <form onSubmit={handleCreate} className="w-full max-w-md space-y-3 rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h2 className="text-sm font-bold text-slate-900">Iniciar Conversación</h2>
-              <button type="button" onClick={() => setShowNew(false)}>
-                <X className="h-4 w-4 text-slate-400" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">Nueva conversación</h2>
+              <button
+                type="button"
+                onClick={() => setShowNew(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <Input required placeholder="Nombre contacto *" value={newForm.contact_name} onChange={(e) => setNewForm({ ...newForm, contact_name: e.target.value })} />
-            <Input required placeholder="Teléfono / Correo *" value={newForm.external_contact} onChange={(e) => setNewForm({ ...newForm, external_contact: e.target.value })} />
-            <select
-              value={newForm.channel}
-              onChange={(e) => setNewForm({ ...newForm, channel: e.target.value })}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-xs"
-            >
-              <option value="whatsapp">WhatsApp</option>
-              <option value="web">Chat Web</option>
-              <option value="qr">QR Feria</option>
-            </select>
-            <Input required placeholder="Mensaje inicial *" value={newForm.body} onChange={(e) => setNewForm({ ...newForm, body: e.target.value })} />
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setShowNew(false)}>Cancelar</Button>
-              <Button type="submit" className="bg-[var(--crm-primary,#144D37)] text-white">Crear</Button>
-            </div>
-          </form>
+            <form onSubmit={handleCreate} className="space-y-3 text-xs">
+              <Input
+                required
+                placeholder="Nombre del cliente *"
+                value={newForm.contact_name}
+                onChange={(e) => setNewForm({ ...newForm, contact_name: e.target.value })}
+                className="h-9 rounded-xl text-xs"
+              />
+              <Input
+                placeholder="Teléfono WhatsApp o correo"
+                value={newForm.external_contact}
+                onChange={(e) => setNewForm({ ...newForm, external_contact: e.target.value })}
+                className="h-9 rounded-xl text-xs"
+              />
+              <Input
+                required
+                placeholder="Primer mensaje *"
+                value={newForm.body}
+                onChange={(e) => setNewForm({ ...newForm, body: e.target.value })}
+                className="h-9 rounded-xl text-xs"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowNew(false)}>
+                  Cancelar
+                </Button>
+                <Button type="submit" size="sm" className="bg-[var(--crm-primary,#144D37)] text-white">
+                  Iniciar chat
+                </Button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

@@ -2,10 +2,9 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
-  Briefcase,
-  ChevronDown,
+  BarChart3,
   LayoutDashboard,
   ListTodo,
   LogOut,
@@ -14,22 +13,27 @@ import {
   MessageSquare,
   Package,
   PieChart,
-  PlugZap,
   RefreshCw,
   Settings,
+  ShoppingBag,
   ShoppingCart,
   Sliders,
-  Sparkles,
   Store,
   TrendingUp,
-  UserCheck,
   Users,
   Warehouse,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { formatCrmRole } from '@/lib/crm/catalog';
 
-type NavLink = { label: string; href: string; icon: typeof Users; exact?: boolean };
+type NavLink = {
+  label: string;
+  href: string;
+  icon: typeof Users;
+  exact?: boolean;
+  group: 'operacion' | 'crecimiento' | 'gestion';
+};
 
 export interface CrmSidebarBranding {
   primaryColor?: string;
@@ -39,28 +43,46 @@ export interface CrmSidebarBranding {
 }
 
 const CRM_LINKS: NavLink[] = [
-  { label: 'Resumen', href: '', icon: LayoutDashboard, exact: true },
-  { label: 'Clientes 360°', href: '/customers', icon: Users },
-  { label: 'Ventas / Pipeline', href: '/sales', icon: TrendingUp },
-  { label: 'Tareas', href: '/tasks', icon: ListTodo },
-  { label: 'Segmentos', href: '/segments', icon: PieChart },
-  { label: 'Pedidos', href: '/orders', icon: ShoppingCart },
-  { label: 'Recurrentes', href: '/auto-orders', icon: RefreshCw },
-  { label: 'Ferias / QR', href: '/capture', icon: Store },
-  { label: 'Catálogo', href: '/products', icon: Package },
-  { label: 'Conversaciones', href: '/conversations', icon: MessageSquare },
-  { label: 'Campañas', href: '/campaigns', icon: Megaphone },
-  { label: 'Predictivo', href: '/predictive', icon: Sparkles },
-  { label: 'Integraciones', href: '/integrations', icon: PlugZap },
-  { label: 'Portal Cliente', href: '/portal', icon: UserCheck },
-  { label: 'Políticas CRM', href: '/settings', icon: Sliders },
+  // Grupo 1: Operación Comercial Diaria
+  { label: 'Resumen', href: '', icon: LayoutDashboard, exact: true, group: 'operacion' },
+  { label: 'Clientes', href: '/customers', icon: Users, group: 'operacion' },
+  { label: 'Pedidos', href: '/orders', icon: ShoppingCart, group: 'operacion' },
+  { label: 'Ventas', href: '/sales', icon: TrendingUp, group: 'operacion' },
+  { label: 'Seguimiento', href: '/tasks', icon: ListTodo, group: 'operacion' },
+  { label: 'Captura en feria', href: '/capture', icon: Store, group: 'operacion' },
+
+  // Grupo 2: Fidelización, Canales y Analítica
+  { label: 'Pedidos automáticos', href: '/auto-orders', icon: RefreshCw, group: 'crecimiento' },
+  { label: 'Segmentos', href: '/segments', icon: PieChart, group: 'crecimiento' },
+  { label: 'Conversaciones', href: '/conversations', icon: MessageSquare, group: 'crecimiento' },
+  { label: 'Campañas', href: '/campaigns', icon: Megaphone, group: 'crecimiento' },
+  { label: 'Reportes', href: '/reports', icon: BarChart3, group: 'crecimiento' },
+
+  // Grupo 3: Catálogo y Configuración
+  { label: 'Productos', href: '/products', icon: Package, group: 'gestion' },
+  { label: 'Configuración', href: '/settings', icon: Sliders, group: 'gestion' },
 ];
+
+const CLIENT_LINKS: Array<{ label: string; href: string; icon: typeof Users }> = [
+  { label: 'Mi Portal', href: '/portal', icon: LayoutDashboard },
+  { label: 'Hacer pedido', href: '/portal#catalogo', icon: ShoppingBag },
+  { label: 'Compras automáticas', href: '/portal#recurrentes', icon: RefreshCw },
+  { label: 'Mis pedidos', href: '/portal#pedidos', icon: ShoppingCart },
+];
+
+const GROUP_TITLES: Record<NavLink['group'], string> = {
+  operacion: 'Comercial',
+  crecimiento: 'Canales y retención',
+  gestion: 'Catálogo y ajustes',
+};
 
 function Brand({
   tenantName,
+  userRole,
   branding,
 }: {
   tenantName: string;
+  userRole?: string;
   branding?: CrmSidebarBranding;
 }) {
   const secondaryColor = branding?.secondaryColor || '#1E6B4E';
@@ -82,11 +104,11 @@ function Brand({
         </div>
       )}
       <div className="flex flex-col min-w-0">
-        <span className="text-base font-bold tracking-tight text-white leading-tight truncate" title={tenantName}>
+        <span className="text-sm font-bold tracking-tight text-white leading-tight truncate" title={tenantName}>
           {tenantName}
         </span>
         <span className="text-[11px] font-medium truncate" style={{ color: accentColor }}>
-          VORA CRM
+          {userRole ? formatCrmRole(userRole) : 'CRM Comercial'}
         </span>
       </div>
     </div>
@@ -98,6 +120,7 @@ function NavContent({
   slug,
   pathname,
   hidden,
+  isClientRole,
   canAccessPos,
   canAccessWarehouse,
   canManageModules,
@@ -108,97 +131,140 @@ function NavContent({
   slug: string;
   pathname: string;
   hidden: string[];
+  isClientRole: boolean;
   canAccessPos: boolean;
   canAccessWarehouse: boolean;
   canManageModules: boolean;
   branding?: CrmSidebarBranding;
   onNavigate?: () => void;
 }) {
-  const [crmExpanded, setCrmExpanded] = useState(true);
+  const router = useRouter();
   const secondaryColor = branding?.secondaryColor || '#1E6B4E';
   const accentColor = branding?.accentColor || '#A9BEA5';
-  const activeCrmLinks = CRM_LINKS.filter((l) => !hidden.includes(l.href));
+
+  const visibleLinks = CRM_LINKS.filter((l) => !hidden.includes(l.href));
+
+  useEffect(() => {
+    if (isClientRole) return;
+    const t = setTimeout(() => {
+      visibleLinks.forEach((l) => {
+        try {
+          router.prefetch(`${base}${l.href}`);
+        } catch {
+          // ignore
+        }
+      });
+    }, 350);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, isClientRole]);
+
+  if (isClientRole) {
+    return (
+      <nav aria-label="Portal de clientes" className="flex flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
+        {CLIENT_LINKS.map(({ label, href, icon: Icon }) => {
+          const full = `${base}${href}`;
+          const active = pathname === `${base}/portal` && href === '/portal';
+          return (
+            <Link
+              key={href}
+              href={full}
+              onClick={onNavigate}
+              className={cn(
+                'flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition-all',
+                active ? 'text-white shadow-xs font-bold' : 'hover:text-white hover:bg-white/10',
+              )}
+              style={active ? { backgroundColor: secondaryColor } : { color: accentColor }}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate">{label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+    );
+  }
+
+  const groups: Array<NavLink['group']> = ['operacion', 'crecimiento', 'gestion'];
 
   return (
-    <nav aria-label="Módulos CRM" className="flex flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
-      <div className="flex flex-col">
-        <button
-          type="button"
-          onClick={() => setCrmExpanded((prev) => !prev)}
-          className="group flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white/15 text-white shadow-xs transition-all"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Briefcase className="h-4.5 w-4.5 shrink-0 transition-transform group-hover:scale-105" />
-            <span className="truncate">CRM</span>
+    <nav aria-label="Navegación CRM" className="flex flex-1 flex-col gap-4 overflow-y-auto pr-1">
+      {groups.map((grp) => {
+        const items = visibleLinks.filter((l) => l.group === grp);
+        if (items.length === 0) return null;
+        return (
+          <div key={grp} className="space-y-1">
+            <p className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/45">
+              {GROUP_TITLES[grp]}
+            </p>
+            <div className="flex flex-col gap-0.5">
+              {items.map(({ label, href, icon: Icon, exact }) => {
+                const full = `${base}${href}`;
+                const active = exact
+                  ? pathname === full
+                  : pathname === full ||
+                    pathname.startsWith(`${full}/`) ||
+                    (href === '/segments' && pathname.startsWith(`${base}/predictive`)) ||
+                    (href === '/settings' && pathname.startsWith(`${base}/integrations`));
+                return (
+                  <Link
+                    key={href}
+                    href={full}
+                    onMouseEnter={() => router.prefetch(full)}
+                    onClick={onNavigate}
+                    aria-current={active ? 'page' : undefined}
+                    className={cn(
+                      'flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
+                      active ? 'text-white shadow-xs font-semibold' : 'hover:text-white hover:bg-white/10',
+                    )}
+                    style={active ? { backgroundColor: secondaryColor } : { color: accentColor }}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </Link>
+                );
+              })}
+            </div>
           </div>
-          <ChevronDown
-            className={cn(
-              'h-4 w-4 shrink-0 transition-transform duration-200 text-white/70',
-              crmExpanded ? 'rotate-0' : '-rotate-90',
-            )}
-          />
-        </button>
+        );
+      })}
 
-        {crmExpanded && (
-          <div
-            className="ml-4 mt-1 pl-3 border-l-2 flex flex-col gap-1 max-h-[55vh] overflow-y-auto pr-1"
-            style={{ borderColor: `color-mix(in srgb, ${secondaryColor} 50%, transparent)` }}
-          >
-            {activeCrmLinks.map(({ label, href, icon: Icon, exact }) => {
-              const full = `${base}${href}`;
-              const active = exact ? pathname === full : pathname === full || pathname.startsWith(`${full}/`);
-              return (
-                <Link
-                  key={href}
-                  href={full}
-                  onClick={onNavigate}
-                  aria-current={active ? 'page' : undefined}
-                  className={cn(
-                    'flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all',
-                    active ? 'text-white shadow-xs font-bold' : 'hover:text-white hover:bg-white/10',
-                  )}
-                  style={active ? { backgroundColor: secondaryColor } : { color: accentColor }}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{label}</span>
-                </Link>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {canAccessPos && (
-        <Link
-          href={`/t/${slug}/pos`}
-          onClick={onNavigate}
-          className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
-        >
-          <Store className="h-4.5 w-4.5 shrink-0" />
-          <span className="truncate">Punto de Venta</span>
-        </Link>
-      )}
-
-      {canAccessWarehouse && (
-        <Link
-          href={`/t/${slug}/warehouse`}
-          onClick={onNavigate}
-          className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
-        >
-          <Warehouse className="h-4.5 w-4.5 shrink-0" />
-          <span className="truncate">Warehouse</span>
-        </Link>
-      )}
-
-      {canManageModules && (
-        <Link
-          href={`/t/${slug}/settings`}
-          onClick={onNavigate}
-          className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
-        >
-          <Settings className="h-4.5 w-4.5 shrink-0" />
-          <span className="truncate">Módulos y Ajustes</span>
-        </Link>
+      {(canAccessPos || canAccessWarehouse || canManageModules) && (
+        <div className="space-y-1 border-t border-white/10 pt-3">
+          <p className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/45">
+            Otros módulos
+          </p>
+          {canAccessPos && (
+            <Link
+              href={`/t/${slug}/pos`}
+              onClick={onNavigate}
+              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-white/80 hover:bg-white/10 hover:text-white transition-all"
+            >
+              <Store className="h-4 w-4 shrink-0" />
+              <span className="truncate">Punto de Venta</span>
+            </Link>
+          )}
+          {canAccessWarehouse && (
+            <Link
+              href={`/t/${slug}/warehouse`}
+              onClick={onNavigate}
+              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-white/80 hover:bg-white/10 hover:text-white transition-all"
+            >
+              <Warehouse className="h-4 w-4 shrink-0" />
+              <span className="truncate">Almacén</span>
+            </Link>
+          )}
+          {canManageModules && (
+            <Link
+              href={`/t/${slug}/settings`}
+              onClick={onNavigate}
+              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-white/80 hover:bg-white/10 hover:text-white transition-all"
+            >
+              <Settings className="h-4 w-4 shrink-0" />
+              <span className="truncate">Módulos y empresa</span>
+            </Link>
+          )}
+        </div>
       )}
     </nav>
   );
@@ -207,6 +273,7 @@ function NavContent({
 export function CrmModuleSidebar({
   slug,
   tenantName,
+  userRole,
   hidden = [],
   canAccessPos = false,
   canAccessWarehouse = false,
@@ -215,6 +282,7 @@ export function CrmModuleSidebar({
 }: {
   slug: string;
   tenantName: string;
+  userRole?: string;
   hidden?: string[];
   canAccessPos?: boolean;
   canAccessWarehouse?: boolean;
@@ -226,6 +294,7 @@ export function CrmModuleSidebar({
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [pathname]);
 
+  const isClientRole = userRole === 'crm_client';
   const primaryBg = branding?.primaryColor || '#144D37';
   const secondaryColor = branding?.secondaryColor || '#1E6B4E';
 
@@ -233,7 +302,7 @@ export function CrmModuleSidebar({
     try {
       await fetch(`/api/t/${slug}/logout`, { method: 'POST' });
     } catch {
-      // Ignorar error de red en logout local
+      // Ignorar error de red
     }
     window.location.href = `/t/${slug}/login`;
   };
@@ -241,19 +310,20 @@ export function CrmModuleSidebar({
   return (
     <>
       <aside
-        className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between border-r border-white/10 p-4 text-white shadow-xl md:flex print:hidden z-20"
+        className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col justify-between border-r border-white/10 p-4 text-white shadow-xl md:flex print:hidden z-20"
         style={{
           backgroundColor: primaryBg,
           borderColor: `color-mix(in srgb, ${secondaryColor} 25%, transparent)`,
         }}
       >
-        <div className="flex flex-col gap-5 overflow-hidden">
-          <Brand tenantName={tenantName} branding={branding} />
+        <div className="flex flex-1 flex-col gap-4 overflow-hidden">
+          <Brand tenantName={tenantName} userRole={userRole} branding={branding} />
           <NavContent
             base={base}
             slug={slug}
             pathname={pathname}
             hidden={hidden}
+            isClientRole={isClientRole}
             canAccessPos={canAccessPos}
             canAccessWarehouse={canAccessWarehouse}
             canManageModules={canManageModules}
@@ -265,7 +335,7 @@ export function CrmModuleSidebar({
           <button
             type="button"
             onClick={handleLogout}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#F87171] transition hover:bg-[#B91C1C]/20 hover:text-white"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#FCA5A5] transition hover:bg-[#B91C1C]/20 hover:text-white"
           >
             <LogOut className="h-4 w-4 shrink-0" />
             <span>Cerrar sesión</span>
@@ -308,9 +378,9 @@ export function CrmModuleSidebar({
             className="absolute inset-y-0 left-0 flex w-64 flex-col justify-between p-4 text-white shadow-xl"
             style={{ backgroundColor: primaryBg }}
           >
-            <div className="flex flex-col gap-5 overflow-hidden">
+            <div className="flex flex-1 flex-col gap-4 overflow-hidden">
               <div className="flex items-center justify-between">
-                <Brand tenantName={tenantName} branding={branding} />
+                <Brand tenantName={tenantName} userRole={userRole} branding={branding} />
                 <button
                   type="button"
                   aria-label="Cerrar menú"
@@ -325,6 +395,7 @@ export function CrmModuleSidebar({
                 slug={slug}
                 pathname={pathname}
                 hidden={hidden}
+                isClientRole={isClientRole}
                 canAccessPos={canAccessPos}
                 canAccessWarehouse={canAccessWarehouse}
                 canManageModules={canManageModules}
@@ -336,7 +407,7 @@ export function CrmModuleSidebar({
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#F87171] transition hover:bg-[#B91C1C]/20 hover:text-white"
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#FCA5A5] transition hover:bg-[#B91C1C]/20 hover:text-white"
               >
                 <LogOut className="h-4 w-4 shrink-0" />
                 <span>Cerrar sesión</span>

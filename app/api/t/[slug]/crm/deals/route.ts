@@ -1,10 +1,23 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { auditCrm, authorizeCrm, crmDbErrorResponse } from '@/lib/crm/access';
-import { canSeeGlobalAdvisorMetrics, listTenantAdvisors } from '@/lib/crm/queries';
+import { canSeeGlobalAdvisorMetrics, getCrossModuleFlags, listTenantAdvisors } from '@/lib/crm/queries';
+import { loadCrmCatalog } from '@/lib/crm/catalog-bridge';
+import { recalculateCustomerMetrics } from '@/lib/crm/pos-sync';
+import { convertDealToOrder } from '@/lib/crm/order-engine';
+import { normalizeOriginKey, resolveOriginLabel } from '@/lib/crm/sale-origins';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+
+const itemSchema = z.object({
+  product_id: z.string().trim().optional().nullable(),
+  source_type: z.enum(['crm', 'warehouse', 'pos', 'manual']).optional(),
+  sku: z.string().trim().optional().nullable(),
+  name: z.string().trim().min(1).max(200),
+  quantity: z.number().positive(),
+  unit_price: z.number().min(0),
+});
 
 const createDealSchema = z.object({
   customer_id: z.string().uuid().optional().nullable(),
@@ -16,9 +29,12 @@ const createDealSchema = z.object({
   stage: z.enum(['lead', 'contacted', 'negotiation', 'won', 'lost']).default('lead'),
   advisor_id: z.string().uuid().optional().nullable(),
   advisor_name: z.string().trim().max(150).optional(),
-  channel: z.enum(['whatsapp', 'feria', 'directo', 'shopify', 'siigo', 'pos']).default('directo'),
+  channel: z.string().trim().min(1).max(60).default('directo'),
+  origin_label: z.string().trim().max(80).optional().nullable(),
   notes: z.string().trim().max(2000).optional().or(z.literal('')),
   expected_close_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  items: z.array(itemSchema).default([]),
+  create_order: z.boolean().optional().default(false),
 });
 
 export async function GET(
@@ -50,26 +66,38 @@ export async function GET(
     query = query.or(`advisor_id.eq.${ctx.userId},advisor_id.is.null`);
   }
 
-  const [{ data, error }, advisors, customersRes] = await Promise.all([
+  const [{ data, error }, advisors, customersRes, modules, catalog] = await Promise.all([
     query,
     listTenantAdvisors(ctx.service, ctx.tenantId),
     ctx.service
       .from('crm_customers')
-      .select('id, name, email, phone')
+      .select('id, name, email, phone, address')
       .eq('tenant_id', ctx.tenantId)
       .order('name')
-      .limit(200),
+      .limit(300),
+    getCrossModuleFlags(ctx.service, ctx.tenantId),
+    loadCrmCatalog(ctx),
   ]);
 
-  if (error) return crmDbErrorResponse(error, 'No se pudieron cargar las oportunidades.');
+  if (error) return crmDbErrorResponse(error, 'No se pudieron cargar las ventas.');
 
-  const deals = (data ?? []).map((d: any) => ({ ...d, value: Number(d.value ?? 0) }));
+  const deals = (data ?? []).map((d: any) => ({
+    ...d,
+    value: Number(d.value ?? 0),
+    items: Array.isArray(d.items) ? d.items : [],
+  }));
+
   return NextResponse.json({
     ok: true,
     deals,
     advisors,
     customers: customersRes.data ?? [],
+    catalog: catalog.items,
+    modules,
     global_view: globalView,
+    currencyCode: ctx.settings.currency_code || 'USD',
+    currencyLocale: ctx.settings.currency_locale || 'es-VE',
+    customOrigins: ctx.settings.custom_sale_origins ?? [],
   });
 }
 
@@ -88,56 +116,70 @@ export async function POST(
   const parsed = createDealSchema.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || 'Oportunidad inválida.' },
+      { error: parsed.error.issues[0]?.message || 'Venta inválida.' },
       { status: 400 },
     );
   }
 
   const d = parsed.data;
   const isWon = d.stage === 'won';
-  const { data: created, error } = await ctx.service
-    .from('crm_deals')
-    .insert({
-      tenant_id: ctx.tenantId,
-      customer_id: d.customer_id ?? null,
-      title: d.title,
-      client_name: d.client_name,
-      client_email: d.client_email || null,
-      client_phone: d.client_phone || null,
-      value: d.value,
-      stage: d.stage,
-      advisor_id: d.advisor_id ?? ctx.userId,
-      advisor_name: d.advisor_name || 'Sin asesor asignado',
-      channel: d.channel,
-      notes: d.notes || null,
-      expected_close_date: d.expected_close_date || null,
-      closed_at: isWon || d.stage === 'lost' ? new Date().toISOString() : null,
-    })
-    .select('*')
-    .single();
+  const channelKey = normalizeOriginKey(d.channel) || 'directo';
+  const originLabel = resolveOriginLabel(channelKey, ctx.settings.custom_sale_origins, d.origin_label);
+  const computedValue =
+    d.items.length > 0
+      ? Math.round(d.items.reduce((s, i) => s + i.quantity * i.unit_price, 0) * 100) / 100
+      : d.value;
 
-  if (error || !created) return crmDbErrorResponse(error, 'No se pudo crear la oportunidad.');
+  const payload: Record<string, unknown> = {
+    tenant_id: ctx.tenantId,
+    customer_id: d.customer_id ?? null,
+    title: d.title,
+    client_name: d.client_name,
+    client_email: d.client_email || null,
+    client_phone: d.client_phone || null,
+    value: computedValue,
+    currency: ctx.settings.currency_code || 'USD',
+    stage: d.stage,
+    advisor_id: d.advisor_id ?? ctx.userId,
+    advisor_name: d.advisor_name || 'Sin asesor asignado',
+    channel: channelKey,
+    origin_label: originLabel,
+    items: d.items,
+    notes: d.notes || null,
+    expected_close_date: d.expected_close_date || null,
+    closed_at: isWon || d.stage === 'lost' ? new Date().toISOString() : null,
+  };
 
-  if (isWon && d.customer_id) {
-    const { data: cust } = await ctx.service
-      .from('crm_customers')
-      .select('purchases_count, total_spent')
-      .eq('tenant_id', ctx.tenantId)
-      .eq('id', d.customer_id)
-      .maybeSingle();
-    if (cust) {
-      await ctx.service
-        .from('crm_customers')
-        .update({
-          purchases_count: Number(cust.purchases_count ?? 0) + 1,
-          total_spent: Number(cust.total_spent ?? 0) + d.value,
-          last_purchase_date: new Date().toISOString(),
-        })
-        .eq('tenant_id', ctx.tenantId)
-        .eq('id', d.customer_id);
-    }
+  let res = await ctx.service.from('crm_deals').insert(payload).select('*').single();
+  if (res.error && /column|check constraint/i.test(res.error.message ?? '')) {
+    const legacyChannel = ['whatsapp', 'feria', 'directo', 'shopify', 'siigo', 'pos'].includes(channelKey)
+      ? channelKey
+      : 'directo';
+    const { items: _i, origin_label: _o, ...legacyPayload } = payload;
+    res = await ctx.service
+      .from('crm_deals')
+      .insert({ ...legacyPayload, channel: legacyChannel })
+      .select('*')
+      .single();
   }
 
-  await auditCrm(ctx, 'crm.deal.create', 'crm_deals', created.id, { stage: d.stage, value: d.value });
-  return NextResponse.json({ ok: true, deal: created }, { status: 201 });
+  if (res.error || !res.data) return crmDbErrorResponse(res.error, 'No se pudo crear la venta.');
+  const created = res.data;
+
+  let order: any = null;
+  if (d.create_order || (isWon && d.items.length > 0)) {
+    const conv = await convertDealToOrder(ctx, created.id);
+    if (conv.ok) order = conv.order;
+  } else if (isWon && d.customer_id) {
+    await recalculateCustomerMetrics(ctx.service, ctx.tenantId, d.customer_id, {
+      favoriteProduct: d.items[0]?.name ?? null,
+    });
+  }
+
+  await auditCrm(ctx, 'crm.deal.create', 'crm_deals', created.id, {
+    stage: d.stage,
+    value: computedValue,
+  });
+
+  return NextResponse.json({ ok: true, deal: created, order }, { status: 201 });
 }

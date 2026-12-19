@@ -1,6 +1,7 @@
 import 'server-only';
 import type { CrmContext } from '@/lib/crm/access';
 import { createShopifyDraftOrOrder } from '@/lib/crm/integrations';
+import { createCrmOrderWithSync } from '@/lib/crm/order-engine';
 
 export function calculateNextExecutionDate(frequencyDays: number, fromDate: Date = new Date()): string {
   const next = new Date(fromDate);
@@ -9,11 +10,10 @@ export function calculateNextExecutionDate(frequencyDays: number, fromDate: Date
 }
 
 /**
- * Ejecuta un pedido automático/recurrente:
+ * Ejecuta un pedido automático/recurrente a través del motor unificado (order-engine):
  *  1. Envía orden a Shopify (si crm_shopify_sync está habilitado)
- *  2. Registra oportunidad ganada en crm_deals + orden en crm_orders
- *  3. Actualiza métricas de compra en crm_customers
- *  4. Avanza next_execution_date al siguiente ciclo
+ *  2. Crea Pedido + Venta concretada + actualiza cliente + descuenta inventario del catálogo efectivo
+ *  3. Avanza next_execution_date al siguiente ciclo
  */
 export async function executeRecurringOrder(
   ctx: CrmContext,
@@ -27,12 +27,11 @@ export async function executeRecurringOrder(
     .maybeSingle();
 
   if (error || !order) {
-    return { ok: false, error: 'Suscripción recurrente no encontrada.' };
+    return { ok: false, error: 'Pedido automático no encontrado.' };
   }
 
   const unitPrice = Number(order.unit_price ?? 0);
   const qty = Number(order.quantity ?? 1);
-  const totalAmount = Math.round(unitPrice * qty * 100) / 100;
 
   let shopifyOrderNumber: string | undefined;
   if (ctx.functions.crm_shopify_sync && ctx.settings.shopify_auto_sync_orders) {
@@ -53,71 +52,33 @@ export async function executeRecurringOrder(
     if (shopRes.ok) shopifyOrderNumber = shopRes.orderNumber;
   }
 
-  const orderNumber = `REC-${Date.now().toString(36).toUpperCase()}`;
-  const { data: deal } = await ctx.service
-    .from('crm_deals')
-    .insert({
-      tenant_id: ctx.tenantId,
-      customer_id: order.customer_id ?? null,
-      title: `Pedido Recurrente · ${order.product_name} (${qty}x)`,
-      client_name: order.customer_name,
-      client_email: order.customer_email ?? null,
-      client_phone: order.customer_phone ?? null,
-      value: totalAmount,
-      currency: 'USD',
-      stage: 'won',
-      advisor_id: order.assigned_advisor_id ?? ctx.userId,
-      advisor_name: order.assigned_advisor_name || 'Sin asesor asignado',
-      channel: shopifyOrderNumber ? 'shopify' : 'directo',
-      external_ref: shopifyOrderNumber ?? orderNumber,
-      closed_at: new Date().toISOString(),
-    })
-    .select('id')
-    .single();
-
-  await ctx.service.from('crm_orders').insert({
-    tenant_id: ctx.tenantId,
+  const created = await createCrmOrderWithSync(ctx, {
     customer_id: order.customer_id ?? null,
-    deal_id: deal?.id ?? null,
-    order_number: orderNumber,
-    channel: 'recurrente',
-    status: 'pendiente',
-    total_amount: totalAmount,
-    currency: 'USD',
+    customer_name: order.customer_name,
+    customer_email: order.customer_email ?? null,
+    customer_phone: order.customer_phone ?? null,
+    channel: shopifyOrderNumber ? 'shopify' : 'recurrente',
+    status: 'procesando',
     shipping_address: order.shipping_address ?? null,
+    advisor_id: order.assigned_advisor_id ?? ctx.userId,
+    advisor_name: order.assigned_advisor_name || 'Sin asesor asignado',
+    order_prefix: 'REC',
+    external_id: shopifyOrderNumber ?? null,
+    notes: `Ejecución automática ciclo cada ${order.frequency_days} días`,
     items: [
       {
-        product_id: order.product_id,
-        sku: order.product_sku,
-        name: order.product_name,
+        product_id: order.product_id && order.product_id !== 'manual' ? order.product_id : null,
+        source_type: order.product_id && order.product_id !== 'manual' ? undefined : 'manual',
+        sku: order.product_sku ?? null,
+        name: order.variant_title ? `${order.product_name} (${order.variant_title})` : order.product_name,
         quantity: qty,
         unit_price: unitPrice,
-        total: totalAmount,
       },
     ],
-    external_id: shopifyOrderNumber ?? null,
-    notes: `Ejecución automática ciclo ${order.frequency_days}d`,
   });
 
-  if (order.customer_id) {
-    const { data: cust } = await ctx.service
-      .from('crm_customers')
-      .select('purchases_count, total_spent')
-      .eq('tenant_id', ctx.tenantId)
-      .eq('id', order.customer_id)
-      .maybeSingle();
-    if (cust) {
-      await ctx.service
-        .from('crm_customers')
-        .update({
-          purchases_count: Number(cust.purchases_count ?? 0) + 1,
-          total_spent: Number(cust.total_spent ?? 0) + totalAmount,
-          last_purchase_date: new Date().toISOString(),
-          favorite_product: order.product_name,
-        })
-        .eq('tenant_id', ctx.tenantId)
-        .eq('id', order.customer_id);
-    }
+  if (!created.ok || !created.order) {
+    return { ok: false, error: created.error || 'No se pudo procesar el pedido automático.' };
   }
 
   const nextDate = calculateNextExecutionDate(Number(order.frequency_days ?? 30));
@@ -131,5 +92,9 @@ export async function executeRecurringOrder(
     .eq('tenant_id', ctx.tenantId)
     .eq('id', recurringId);
 
-  return { ok: true, orderNumber, shopifyOrderNumber };
+  return {
+    ok: true,
+    orderNumber: created.order.order_number,
+    shopifyOrderNumber,
+  };
 }

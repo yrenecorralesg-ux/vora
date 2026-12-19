@@ -1,19 +1,27 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
+  CheckCircle2,
   Download,
   Eye,
+  ListTodo,
   Loader2,
   Mail,
   MessageCircle,
-  Plus,
+  Pencil,
   RefreshCw,
   Search,
+  ShoppingCart,
+  Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import { CrmPageHeader } from '@/components/crm/crm-page-header';
+import { formatCrmMoney } from '@/lib/crm/catalog';
+import { getAvailableSaleOrigins, resolveOriginLabel } from '@/lib/crm/sale-origins';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -45,6 +53,43 @@ interface AdvisorOption {
   role: string;
 }
 
+function getCustomerLifecycle(c: CustomerRow): {
+  key: 'nuevo' | 'regular' | 'seguimiento';
+  label: string;
+  className: string;
+} {
+  const purchases = Number(c.purchases_count) || 0;
+  const lastMs = c.last_purchase_date ? Date.parse(c.last_purchase_date) : 0;
+  const days = lastMs ? Math.floor((Date.now() - lastMs) / 86_400_000) : 999;
+
+  if (purchases <= 1 && days <= 60) {
+    return {
+      key: 'nuevo',
+      label: 'Cliente nuevo',
+      className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    };
+  }
+  if (purchases > 1 && days <= 45) {
+    return {
+      key: 'regular',
+      label: 'Cliente regular',
+      className: 'bg-sky-50 text-sky-700 border-sky-200',
+    };
+  }
+  return {
+    key: 'seguimiento',
+    label: 'Seguimiento sugerido',
+    className: 'bg-amber-50 text-amber-800 border-amber-200',
+  };
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  bienvenida: 'Bienvenida',
+  seguimiento: 'Seguimiento',
+  reposicion: 'Reposición',
+  contactar: 'Contactar',
+};
+
 export function CrmCustomersView({
   slug,
   canManage,
@@ -56,18 +101,19 @@ export function CrmCustomersView({
   canExport: boolean;
   posActive: boolean;
 }) {
+  const base = `/t/${slug}/crm`;
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [originFilter, setOriginFilter] = useState('');
-  const [actionFilter, setActionFilter] = useState('');
+  const [lifecycleFilter, setLifecycleFilter] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
-  const [syncingPos, setSyncingPos] = useState(false);
 
-  // Create modal
-  const [showCreate, setShowCreate] = useState(false);
-  const [creating, setCreating] = useState(false);
+  // Create / Edit modal
+  const [showModal, setShowModal] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -91,6 +137,7 @@ export function CrmCustomersView({
     recurring_orders: any[];
     pos_sales: any[];
   } | null>(null);
+  const [profileTab, setProfileTab] = useState<'pedidos' | 'ventas' | 'recurrentes' | 'seguimientos'>('pedidos');
   const [loadingProfile, setLoadingProfile] = useState(false);
 
   const loadCustomers = useCallback(async () => {
@@ -99,49 +146,79 @@ export function CrmCustomersView({
       const sp = new URLSearchParams();
       if (q.trim()) sp.set('q', q.trim());
       if (originFilter) sp.set('origin', originFilter);
-      if (actionFilter) sp.set('action_type', actionFilter);
       const res = await fetch(`/api/t/${slug}/crm/customers?${sp.toString()}`, { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data.ok) {
-        setCustomers(data.customers);
+        setCustomers(data.customers ?? []);
         setAdvisors(data.advisors ?? []);
       }
     } finally {
       setLoading(false);
     }
-  }, [slug, q, originFilter, actionFilter]);
+  }, [slug, q, originFilter]);
 
   useEffect(() => {
     void loadCustomers();
   }, [loadCustomers]);
 
-  async function handleSyncPos() {
-    setSyncingPos(true);
-    setFeedback(null);
-    try {
-      const res = await fetch(`/api/t/${slug}/crm/sync-pos`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Error al sincronizar');
-      setFeedback({
-        ok: true,
-        msg: `Sincronización POS completada: ${data.customersSynced} clientes, ${data.salesSynced} ventas.`,
-      });
-      await loadCustomers();
-    } catch (err: any) {
-      setFeedback({ ok: false, msg: err.message });
-    } finally {
-      setSyncingPos(false);
-    }
+  const availableOrigins = useMemo(
+    () => getAvailableSaleOrigins({ posActive }),
+    [posActive],
+  );
+
+  const visibleCustomers = useMemo(() => {
+    if (!lifecycleFilter) return customers;
+    return customers.filter((c) => getCustomerLifecycle(c).key === lifecycleFilter);
+  }, [customers, lifecycleFilter]);
+
+  function openCreate() {
+    setEditingId(null);
+    setForm({
+      name: '',
+      email: '',
+      phone: '',
+      document_number: '',
+      address: '',
+      city: '',
+      origin: 'directo',
+      action_type: 'bienvenida',
+      favorite_product: '',
+      assigned_advisor_id: '',
+      notes: '',
+    });
+    setShowModal(true);
   }
 
-  async function handleCreate(e: React.FormEvent) {
+  function openEdit(c: CustomerRow) {
+    setEditingId(c.id);
+    setForm({
+      name: c.name,
+      email: c.email ?? '',
+      phone: c.phone ?? '',
+      document_number: c.document_number ?? '',
+      address: c.address ?? '',
+      city: c.city ?? '',
+      origin: c.origin || 'directo',
+      action_type: c.action_type || 'seguimiento',
+      favorite_product: c.favorite_product ?? '',
+      assigned_advisor_id: c.assigned_advisor_id ?? '',
+      notes: c.notes ?? '',
+    });
+    setShowModal(true);
+  }
+
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    setCreating(true);
+    setSaving(true);
     setFeedback(null);
     try {
       const advisor = advisors.find((a) => a.user_id === form.assigned_advisor_id);
-      const res = await fetch(`/api/t/${slug}/crm/customers`, {
-        method: 'POST',
+      const isEdit = Boolean(editingId);
+      const url = isEdit
+        ? `/api/t/${slug}/crm/customers/${editingId}`
+        : `/api/t/${slug}/crm/customers`;
+      const res = await fetch(url, {
+        method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
@@ -150,157 +227,163 @@ export function CrmCustomersView({
         }),
       });
       const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'No se pudo crear el cliente.');
-      setShowCreate(false);
-      setForm({
-        name: '',
-        email: '',
-        phone: '',
-        document_number: '',
-        address: '',
-        city: '',
-        origin: 'directo',
-        action_type: 'bienvenida',
-        favorite_product: '',
-        assigned_advisor_id: '',
-        notes: '',
-      });
-      setFeedback({ ok: true, msg: 'Cliente creado y vinculado.' });
+      if (!res.ok || !data.ok) throw new Error(data.error || 'No se pudo guardar el cliente.');
+      setShowModal(false);
+      setFeedback({ ok: true, msg: isEdit ? 'Datos del cliente actualizados.' : 'Cliente registrado correctamente.' });
       await loadCustomers();
     } catch (err: any) {
       setFeedback({ ok: false, msg: err.message });
     } finally {
-      setCreating(false);
+      setSaving(false);
     }
   }
 
-  async function handleQuickPatch(id: string, patch: Record<string, unknown>) {
+  async function handleQuickPatch(id: string, patch: Record<string, unknown>, msg: string) {
     const res = await fetch(`/api/t/${slug}/crm/customers/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
     if (res.ok) {
+      setFeedback({ ok: true, msg });
+      await loadCustomers();
+    }
+  }
+
+  async function handleDelete(c: CustomerRow) {
+    if (!confirm(`¿Eliminar a "${c.name}" del directorio?`)) return;
+    const res = await fetch(`/api/t/${slug}/crm/customers/${c.id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setFeedback({ ok: true, msg: 'Cliente eliminado.' });
+      if (profile?.customer.id === c.id) setProfile(null);
       await loadCustomers();
     }
   }
 
   async function openProfile(id: string) {
     setLoadingProfile(true);
+    setProfileTab('pedidos');
     try {
       const res = await fetch(`/api/t/${slug}/crm/customers/${id}`, { cache: 'no-store' });
       const data = await res.json();
-      if (res.ok && data.ok) setProfile(data);
+      if (res.ok && data.ok) {
+        setProfile(data);
+      }
     } finally {
       setLoadingProfile(false);
     }
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E4E0D6] bg-white p-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--crm-primary,#144D37)]/10 text-[var(--crm-primary,#144D37)]">
-            <Users className="h-5 w-5" />
+    <div className="space-y-4">
+      <CrmPageHeader
+        slug={slug}
+        title="Clientes"
+        subtitle={`Cartera unificada con historial de compras y seguimiento · ${customers.length} ${customers.length === 1 ? 'cliente' : 'clientes'}`}
+        icon={<Users className="h-5 w-5" />}
+        onRefreshDone={() => void loadCustomers()}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {canExport && (
+              <a
+                href={`/api/t/${slug}/crm/customers/export`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E4E0D6] bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" /> Exportar
+              </a>
+            )}
+            {canManage && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={openCreate}
+                className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Nuevo cliente
+              </Button>
+            )}
           </div>
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">Directorio de Clientes 360°</h1>
-            <p className="text-xs text-slate-500">
-              {customers.length} clientes · Enlazado a VORA POS, ferias y canales digitales
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {posActive && canManage && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={syncingPos}
-              onClick={handleSyncPos}
-              className="gap-1.5 rounded-xl border-[#E4E0D6] text-xs"
-            >
-              {syncingPos ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              Sincronizar POS
-            </Button>
-          )}
-          {canExport && (
-            <a
-              href={`/api/t/${slug}/crm/customers/export`}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E4E0D6] px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Exportar CSV
-            </a>
-          )}
-          {canManage && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setShowCreate(true)}
-              className="gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-white"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Nuevo cliente
-            </Button>
-          )}
-        </div>
-      </div>
+        }
+      />
 
       {feedback && (
         <div
-          className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
-            feedback.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'
+          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+            feedback.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
           }`}
         >
-          {feedback.msg}
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {feedback.msg}
+          </span>
+          <button type="button" onClick={() => setFeedback(null)} className="opacity-60 hover:opacity-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E4E0D6] bg-white p-4">
+      {/* Filtros */}
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E4E0D6] bg-white p-3.5">
         <div className="relative flex-1 min-w-[220px]">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <Input
-            placeholder="Buscar por nombre, correo, teléfono, documento o producto..."
+            placeholder="Buscar por nombre, correo, teléfono o documento..."
             value={q}
             onChange={(e) => setQ(e.target.value)}
             className="h-9 rounded-xl pl-9 text-xs"
           />
         </div>
         <select
-          value={originFilter}
-          onChange={(e) => setOriginFilter(e.target.value)}
-          className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium"
+          value={lifecycleFilter}
+          onChange={(e) => setLifecycleFilter(e.target.value)}
+          className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
         >
-          <option value="">Todos los orígenes</option>
-          <option value="pos">VORA POS</option>
-          <option value="feria">Feria / QR</option>
-          <option value="whatsapp">WhatsApp</option>
-          <option value="shopify">Shopify</option>
-          <option value="siigo">Siigo</option>
-          <option value="directo">Directo</option>
+          <option value="">Todos los estados</option>
+          <option value="nuevo">Clientes nuevos</option>
+          <option value="regular">Clientes regulares</option>
+          <option value="seguimiento">Seguimiento sugerido</option>
         </select>
         <select
-          value={actionFilter}
-          onChange={(e) => setActionFilter(e.target.value)}
-          className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium"
+          value={originFilter}
+          onChange={(e) => setOriginFilter(e.target.value)}
+          className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
         >
-          <option value="">Todas las acciones</option>
-          <option value="reposicion">Reposición</option>
-          <option value="contactar">Contactar</option>
-          <option value="seguimiento">Seguimiento</option>
-          <option value="bienvenida">Bienvenida</option>
+          <option value="">Todos los orígenes</option>
+          {availableOrigins.map((o) => (
+            <option key={o.key} value={o.key}>
+              {o.label}
+            </option>
+          ))}
         </select>
       </div>
 
+      {/* Tabla */}
       <div className="overflow-hidden rounded-2xl border border-[#E4E0D6] bg-white">
         {loading ? (
           <div className="flex items-center justify-center py-14 text-xs text-slate-500">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Cargando clientes...
           </div>
-        ) : customers.length === 0 ? (
-          <div className="py-14 text-center text-xs text-slate-500">
-            No hay clientes registrados con estos filtros.
+        ) : visibleCustomers.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-14 text-center px-4">
+            <Users className="h-8 w-8 text-slate-300" />
+            <p className="mt-2 text-sm font-semibold text-slate-700">
+              Aún no hay clientes registrados
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Registra tu primer cliente manualmente o captura contactos desde Ferias, Pedidos o WhatsApp.
+            </p>
+            {canManage && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={openCreate}
+                className="mt-4 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Agregar primer cliente
+              </Button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -308,31 +391,39 @@ export function CrmCustomersView({
               <thead className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Cliente</th>
-                  <th className="px-4 py-3">Origen / POS</th>
+                  <th className="px-4 py-3">Estado / Origen</th>
                   <th className="px-4 py-3">Asesor</th>
                   <th className="px-4 py-3 text-right">Compras</th>
-                  <th className="px-4 py-3 text-right">Total USD</th>
-                  <th className="px-4 py-3">Acción</th>
-                  <th className="px-4 py-3 text-right">Atajos</th>
+                  <th className="px-4 py-3">Próxima acción</th>
+                  <th className="px-4 py-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {customers.map((c) => {
+                {visibleCustomers.map((c) => {
+                  const life = getCustomerLifecycle(c);
                   const cleanPhone = (c.phone ?? '').replace(/[^\d]/g, '');
                   return (
                     <tr key={c.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3">
-                        <p className="font-semibold text-slate-900">{c.name}</p>
+                        <button
+                          type="button"
+                          onClick={() => void openProfile(c.id)}
+                          className="text-left font-bold text-slate-900 hover:text-[var(--crm-primary,#144D37)] hover:underline"
+                        >
+                          {c.name}
+                        </button>
                         <p className="text-[11px] text-slate-500">
-                          {[c.document_number, c.phone, c.email].filter(Boolean).join(' · ') || 'Sin contacto'}
+                          {c.phone || c.email || c.document_number || 'Sin datos de contacto'}
                         </p>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Badge variant="outline" className="text-[10px] uppercase">{c.origin}</Badge>
-                          {c.pos_customer_id && (
-                            <Badge className="bg-emerald-100 text-emerald-800 text-[10px] border-0">POS</Badge>
-                          )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="outline" className={`text-[10px] ${life.className}`}>
+                            {life.label}
+                          </Badge>
+                          <Badge variant="outline" className="border-slate-200 bg-slate-50 text-[10px] text-slate-600">
+                            {resolveOriginLabel(c.origin)}
+                          </Badge>
                         </div>
                       </td>
                       <td className="px-4 py-3">
@@ -341,14 +432,18 @@ export function CrmCustomersView({
                             value={c.assigned_advisor_id ?? ''}
                             onChange={(e) => {
                               const adv = advisors.find((a) => a.user_id === e.target.value);
-                              void handleQuickPatch(c.id, {
-                                assigned_advisor_id: e.target.value || null,
-                                assigned_advisor_name: adv?.name || 'Sin asesor asignado',
-                              });
+                              void handleQuickPatch(
+                                c.id,
+                                {
+                                  assigned_advisor_id: e.target.value || null,
+                                  assigned_advisor_name: adv?.name ?? 'Sin asesor asignado',
+                                },
+                                'Asesor asignado actualizado.',
+                              );
                             }}
-                            className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[11px]"
+                            className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700"
                           >
-                            <option value="">Sin asesor asignado</option>
+                            <option value="">Sin asignar</option>
                             {advisors.map((a) => (
                               <option key={a.user_id} value={a.user_id}>
                                 {a.name}
@@ -356,59 +451,92 @@ export function CrmCustomersView({
                             ))}
                           </select>
                         ) : (
-                          <span>{c.assigned_advisor_name || 'Sin asesor'}</span>
+                          <span className="text-slate-700">{c.assigned_advisor_name || 'Sin asignar'}</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono">{c.purchases_count}</td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
-                        ${c.total_spent.toFixed(2)}
+                      <td className="px-4 py-3 text-right">
+                        <p className="font-mono font-bold text-slate-900">
+                          {formatCrmMoney(c.total_spent)}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          {c.purchases_count} {c.purchases_count === 1 ? 'compra' : 'compras'}
+                        </p>
                       </td>
                       <td className="px-4 py-3">
                         {canManage ? (
                           <select
                             value={c.action_type}
-                            onChange={(e) => void handleQuickPatch(c.id, { action_type: e.target.value })}
-                            className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[11px] capitalize"
+                            onChange={(e) =>
+                              void handleQuickPatch(
+                                c.id,
+                                { action_type: e.target.value },
+                                'Acción sugerida actualizada.',
+                              )
+                            }
+                            className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700"
                           >
-                            <option value="bienvenida">Bienvenida</option>
-                            <option value="seguimiento">Seguimiento</option>
-                            <option value="contactar">Contactar</option>
-                            <option value="reposicion">Reposición</option>
+                            {Object.entries(ACTION_LABELS).map(([val, lbl]) => (
+                              <option key={val} value={val}>
+                                {lbl}
+                              </option>
+                            ))}
                           </select>
                         ) : (
-                          <span className="capitalize">{c.action_type}</span>
+                          <Badge variant="outline" className="text-[10px]">
+                            {ACTION_LABELS[c.action_type] ?? c.action_type}
+                          </Badge>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
+                        <div className="inline-flex items-center gap-1">
                           {cleanPhone && (
                             <a
                               href={`https://wa.me/${cleanPhone}`}
                               target="_blank"
                               rel="noreferrer"
-                              title="WhatsApp"
-                              className="rounded-lg p-1.5 text-emerald-700 hover:bg-emerald-50"
+                              className="rounded-lg bg-emerald-50 p-1.5 text-emerald-700 hover:bg-emerald-100"
+                              title="Escribir por WhatsApp"
                             >
-                              <MessageCircle className="h-4 w-4" />
+                              <MessageCircle className="h-3.5 w-3.5" />
                             </a>
                           )}
                           {c.email && (
                             <a
                               href={`mailto:${c.email}`}
+                              className="rounded-lg bg-slate-100 p-1.5 text-slate-600 hover:bg-slate-200"
                               title="Enviar correo"
-                              className="rounded-lg p-1.5 text-sky-700 hover:bg-sky-50"
                             >
-                              <Mail className="h-4 w-4" />
+                              <Mail className="h-3.5 w-3.5" />
                             </a>
                           )}
                           <button
                             type="button"
                             onClick={() => void openProfile(c.id)}
-                            title="Ver ficha 360°"
-                            className="rounded-lg p-1.5 text-slate-700 hover:bg-slate-100"
+                            className="rounded-lg bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200"
+                            title="Ver ficha completa"
                           >
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-3.5 w-3.5" />
                           </button>
+                          {canManage && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEdit(c)}
+                                className="rounded-lg bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200"
+                                title="Editar cliente"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDelete(c)}
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                title="Eliminar cliente"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -420,173 +548,350 @@ export function CrmCustomersView({
         )}
       </div>
 
-      {/* Modal Nuevo Cliente */}
-      {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <form
-            onSubmit={handleCreate}
-            className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-xl"
-          >
-            <div className="flex items-center justify-between border-b pb-3">
-              <div className="flex items-center gap-2">
-                <UserPlus className="h-4 w-4 text-[var(--crm-primary,#144D37)]" />
-                <h2 className="text-sm font-bold text-slate-900">Nuevo Cliente CRM</h2>
-              </div>
-              <button type="button" onClick={() => setShowCreate(false)}>
-                <X className="h-4 w-4 text-slate-400" />
+      {/* Modal Crear / Editar Cliente */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
+          <div className="my-8 w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">
+                {editingId ? 'Editar cliente' : 'Nuevo cliente'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Input
-                required
-                placeholder="Nombre completo *"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-              <Input
-                placeholder="Cédula / RIF (enlaza a POS)"
-                value={form.document_number}
-                onChange={(e) => setForm({ ...form, document_number: e.target.value })}
-              />
-              <Input
-                placeholder="Teléfono / WhatsApp"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              />
-              <Input
-                type="email"
-                placeholder="Correo electrónico"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-              />
-              <select
-                value={form.origin}
-                onChange={(e) => setForm({ ...form, origin: e.target.value })}
-                className="h-10 rounded-md border border-input bg-background px-3 text-xs"
-              >
-                <option value="directo">Origen: Directo</option>
-                <option value="whatsapp">Origen: WhatsApp</option>
-                <option value="feria">Origen: Feria</option>
-                <option value="shopify">Origen: Shopify</option>
-                <option value="pos">Origen: VORA POS</option>
-              </select>
-              <select
-                value={form.assigned_advisor_id}
-                onChange={(e) => setForm({ ...form, assigned_advisor_id: e.target.value })}
-                className="h-10 rounded-md border border-input bg-background px-3 text-xs"
-              >
-                <option value="">Asignarme a mí</option>
-                {advisors.map((a) => (
-                  <option key={a.user_id} value={a.user_id}>{a.name}</option>
-                ))}
-              </select>
-              <Input
-                placeholder="Dirección"
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                className="sm:col-span-2"
-              />
-              <Input
-                placeholder="Producto de interés / favorito"
-                value={form.favorite_product}
-                onChange={(e) => setForm({ ...form, favorite_product: e.target.value })}
-                className="sm:col-span-2"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setShowCreate(false)}>
-                Cancelar
-              </Button>
-              <Button type="submit" disabled={creating} className="bg-[var(--crm-primary,#144D37)] text-white">
-                {creating ? 'Guardando...' : 'Guardar cliente'}
-              </Button>
-            </div>
-          </form>
+            <form onSubmit={handleSave} className="space-y-3 text-xs">
+              <label className="block space-y-1">
+                <span className="font-semibold text-slate-700">Nombre completo o empresa *</span>
+                <Input
+                  required
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  className="h-9 rounded-xl text-xs"
+                />
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="font-semibold text-slate-700">WhatsApp / Teléfono</span>
+                  <Input
+                    placeholder="+58 412 ..."
+                    value={form.phone}
+                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    className="h-9 rounded-xl text-xs"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-slate-700">Correo electrónico</span>
+                  <Input
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    className="h-9 rounded-xl text-xs"
+                  />
+                </label>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="font-semibold text-slate-700">Documento (Cédula / RIF / NIT)</span>
+                  <Input
+                    placeholder="Ej: V-12345678"
+                    value={form.document_number}
+                    onChange={(e) => setForm({ ...form, document_number: e.target.value })}
+                    className="h-9 rounded-xl text-xs"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-slate-700">Ciudad</span>
+                  <Input
+                    value={form.city}
+                    onChange={(e) => setForm({ ...form, city: e.target.value })}
+                    className="h-9 rounded-xl text-xs"
+                  />
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="font-semibold text-slate-700">Dirección de entrega</span>
+                <Input
+                  value={form.address}
+                  onChange={(e) => setForm({ ...form, address: e.target.value })}
+                  className="h-9 rounded-xl text-xs"
+                />
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {!editingId && (
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-700">¿Cómo llegó el cliente?</span>
+                    <select
+                      value={form.origin}
+                      onChange={(e) => setForm({ ...form, origin: e.target.value })}
+                      className="h-9 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                    >
+                      {availableOrigins.map((o) => (
+                        <option key={o.key} value={o.key}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="block space-y-1">
+                  <span className="font-semibold text-slate-700">Asesor responsable</span>
+                  <select
+                    value={form.assigned_advisor_id}
+                    onChange={(e) => setForm({ ...form, assigned_advisor_id: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                  >
+                    <option value="">Sin asignar</option>
+                    {advisors.map((a) => (
+                      <option key={a.user_id} value={a.user_id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="font-semibold text-slate-700">Notas y preferencias</span>
+                <Input
+                  placeholder="Gustos, acuerdos de entrega, observaciones..."
+                  value={form.notes}
+                  onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                  className="h-9 rounded-xl text-xs"
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowModal(false)}>
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={saving}
+                  className="bg-[var(--crm-primary,#144D37)] text-white"
+                >
+                  {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+                  Guardar cliente
+                </Button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
       {/* Drawer Ficha 360° */}
       {(loadingProfile || profile) && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
-          <div className="h-full w-full max-w-xl overflow-y-auto bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b pb-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  {profile?.customer.name ?? 'Cargando ficha...'}
-                </h2>
-                {profile && (
-                  <p className="text-xs text-slate-500">
-                    {profile.customer.origin.toUpperCase()} · {profile.customer.purchases_count} compras · ${profile.customer.total_spent.toFixed(2)}
-                  </p>
-                )}
-              </div>
-              <button type="button" onClick={() => setProfile(null)}>
-                <X className="h-5 w-5 text-slate-400" />
-              </button>
-            </div>
-
+          <div className="flex h-full w-full max-w-lg flex-col bg-white p-6 shadow-2xl overflow-y-auto">
             {loadingProfile ? (
-              <div className="flex items-center justify-center py-20 text-xs text-slate-500">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Cargando historial 360°...
+              <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Cargando ficha del cliente...
               </div>
-            ) : profile && (
-              <div className="mt-5 space-y-5 text-xs">
-                <div className="grid grid-cols-2 gap-3 rounded-xl border bg-slate-50 p-3.5">
-                  <div><span className="text-slate-400">Documento:</span> <p className="font-medium">{profile.customer.document_number || '—'}</p></div>
-                  <div><span className="text-slate-400">Teléfono:</span> <p className="font-medium">{profile.customer.phone || '—'}</p></div>
-                  <div><span className="text-slate-400">Correo:</span> <p className="font-medium">{profile.customer.email || '—'}</p></div>
-                  <div><span className="text-slate-400">Asesor:</span> <p className="font-medium">{profile.customer.assigned_advisor_name || '—'}</p></div>
+            ) : profile ? (
+              <>
+                <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-900">
+                      {profile.customer.name}
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      {profile.customer.phone || 'Sin teléfono'} · {profile.customer.email || 'Sin correo'}
+                    </p>
+                    {profile.customer.document_number && (
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        Doc: {profile.customer.document_number}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setProfile(null)}
+                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
 
-                <div>
-                  <h3 className="mb-2 font-bold text-slate-900">Ventas en VORA POS ({profile.pos_sales.length})</h3>
-                  {profile.pos_sales.length === 0 ? (
-                    <p className="text-slate-400">Sin ventas directas enlazadas desde POS.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {profile.pos_sales.map((s) => (
-                        <div key={s.id} className="flex items-center justify-between rounded-lg border px-3 py-2">
-                          <span>{s.sale_number} · {String(s.created_at).slice(0, 10)}</span>
-                          <span className="font-mono font-bold">${Number(s.total_usd).toFixed(2)}</span>
-                        </div>
-                      ))}
-                    </div>
+                {/* KPIs del cliente */}
+                <div className="mt-4 grid grid-cols-3 gap-2.5 text-center">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-2.5">
+                    <p className="text-[10px] font-medium text-slate-500">Total comprado</p>
+                    <p className="mt-0.5 font-mono text-sm font-extrabold text-slate-900">
+                      {formatCrmMoney(profile.customer.total_spent)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-2.5">
+                    <p className="text-[10px] font-medium text-slate-500">Compras</p>
+                    <p className="mt-0.5 font-mono text-sm font-extrabold text-slate-900">
+                      {profile.customer.purchases_count}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-2.5">
+                    <p className="text-[10px] font-medium text-slate-500">Ticket promedio</p>
+                    <p className="mt-0.5 font-mono text-sm font-extrabold text-slate-900">
+                      {formatCrmMoney(
+                        profile.customer.purchases_count > 0
+                          ? profile.customer.total_spent / profile.customer.purchases_count
+                          : 0,
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Acciones rápidas conectadas a otros apartados */}
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <Link
+                    href={`${base}/orders?new=1&customer_id=${encodeURIComponent(profile.customer.id)}`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] px-3 text-[11px] font-semibold text-white hover:opacity-95"
+                  >
+                    <ShoppingCart className="h-3.5 w-3.5" /> Nuevo pedido
+                  </Link>
+                  <Link
+                    href={`${base}/tasks?customer_id=${encodeURIComponent(profile.customer.id)}`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <ListTodo className="h-3.5 w-3.5" /> Agendar seguimiento
+                  </Link>
+                  <Link
+                    href={`${base}/auto-orders?customer_id=${encodeURIComponent(profile.customer.id)}`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Compra automática
+                  </Link>
+                  {profile.customer.phone && (
+                    <a
+                      href={`https://wa.me/${profile.customer.phone.replace(/[^\d]/g, '')}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-50 px-3 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                    </a>
                   )}
                 </div>
 
-                <div>
-                  <h3 className="mb-2 font-bold text-slate-900">Oportunidades CRM ({profile.deals.length})</h3>
-                  {profile.deals.length === 0 ? (
-                    <p className="text-slate-400">Sin oportunidades registradas.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {profile.deals.map((d) => (
-                        <div key={d.id} className="flex items-center justify-between rounded-lg border px-3 py-2">
-                          <span>{d.title} ({d.stage})</span>
-                          <span className="font-mono font-bold">${Number(d.value).toFixed(2)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                {/* Pestañas de historial unificado */}
+                <div className="mt-5 flex gap-1 border-b border-slate-200 text-xs">
+                  {(
+                    [
+                      ['pedidos', `Pedidos (${profile.orders.length})`],
+                      ['ventas', `Ventas (${profile.deals.length})`],
+                      ['recurrentes', `Automáticos (${profile.recurring_orders.length})`],
+                      ['seguimientos', `Seguimiento (${profile.tasks.length})`],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setProfileTab(key)}
+                      className={`border-b-2 px-2.5 pb-2 font-semibold transition ${
+                        profileTab === key
+                          ? 'border-[var(--crm-primary,#144D37)] text-[var(--crm-primary,#144D37)]'
+                          : 'border-transparent text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
 
-                <div>
-                  <h3 className="mb-2 font-bold text-slate-900">Tareas ({profile.tasks.length})</h3>
-                  {profile.tasks.length === 0 ? (
-                    <p className="text-slate-400">Sin tareas registradas.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {profile.tasks.map((t) => (
-                        <div key={t.id} className="flex items-center justify-between rounded-lg border px-3 py-2">
-                          <span>{t.title}</span>
-                          <Badge variant="outline" className="text-[10px]">{t.status}</Badge>
+                <div className="mt-3 space-y-2 text-xs">
+                  {profileTab === 'pedidos' &&
+                    (profile.orders.length === 0 ? (
+                      <p className="py-6 text-center text-slate-400">Sin pedidos registrados.</p>
+                    ) : (
+                      profile.orders.map((o: any) => (
+                        <div
+                          key={o.id}
+                          className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 p-2.5"
+                        >
+                          <div>
+                            <p className="font-mono font-bold text-slate-800">{o.order_number}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {resolveOriginLabel(o.channel)} · {String(o.created_at ?? '').slice(0, 10)}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="font-mono font-bold text-slate-900">
+                              {formatCrmMoney(Number(o.total_amount ?? 0))}
+                            </p>
+                            <span className="text-[10px] capitalize text-slate-500">{o.status}</span>
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      ))
+                    ))}
+
+                  {profileTab === 'ventas' &&
+                    (profile.deals.length === 0 ? (
+                      <p className="py-6 text-center text-slate-400">Sin ventas registradas.</p>
+                    ) : (
+                      profile.deals.map((d: any) => (
+                        <div
+                          key={d.id}
+                          className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 p-2.5"
+                        >
+                          <div>
+                            <p className="font-semibold text-slate-800">{d.title}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {resolveOriginLabel(d.channel)} · {String(d.created_at ?? '').slice(0, 10)}
+                            </p>
+                          </div>
+                          <span className="font-mono font-bold text-slate-900">
+                            {formatCrmMoney(Number(d.value ?? 0))}
+                          </span>
+                        </div>
+                      ))
+                    ))}
+
+                  {profileTab === 'recurrentes' &&
+                    (profile.recurring_orders.length === 0 ? (
+                      <p className="py-6 text-center text-slate-400">Sin compras automáticas activas.</p>
+                    ) : (
+                      profile.recurring_orders.map((r: any) => (
+                        <div
+                          key={r.id}
+                          className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 p-2.5"
+                        >
+                          <div>
+                            <p className="font-semibold text-slate-800">
+                              {r.product_name} ({r.quantity}x)
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              Cada {r.frequency_days} días · Próxima: {r.next_execution_date}
+                            </p>
+                          </div>
+                          <Badge variant="outline" className="text-[10px]">
+                            {r.status === 'active' ? 'Activa' : r.status}
+                          </Badge>
+                        </div>
+                      ))
+                    ))}
+
+                  {profileTab === 'seguimientos' &&
+                    (profile.tasks.length === 0 ? (
+                      <p className="py-6 text-center text-slate-400">Sin seguimientos registrados.</p>
+                    ) : (
+                      profile.tasks.map((t: any) => (
+                        <div
+                          key={t.id}
+                          className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 p-2.5"
+                        >
+                          <div>
+                            <p className="font-semibold text-slate-800">{t.title}</p>
+                            <p className="text-[11px] text-slate-500">Fecha: {t.due_date}</p>
+                          </div>
+                          <Badge variant="outline" className="text-[10px]">
+                            {t.status === 'completada' ? 'Completada' : 'Pendiente'}
+                          </Badge>
+                        </div>
+                      ))
+                    ))}
                 </div>
-              </div>
-            )}
+              </>
+            ) : null}
           </div>
         </div>
       )}

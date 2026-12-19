@@ -1,13 +1,17 @@
 import 'server-only';
 import { CRM_FULL_ACCESS_ROLES, type CrmContext } from '@/lib/crm/access';
 
+export type CrmCatalogSource = 'crm' | 'warehouse' | 'pos';
+
 export interface CrmCatalogProduct {
-  source_type: 'warehouse' | 'pos';
+  source_type: CrmCatalogSource;
   source_id: string;
   sku: string;
   name: string;
+  description: string | null;
   category: string;
   unit: string;
+  image_url: string | null;
   track_stock: boolean;
   available_stock: number;
   min_stock: number;
@@ -40,33 +44,66 @@ export function canAccessExcludedProducts(ctx: CrmContext): boolean {
   return false;
 }
 
-export async function resolveEffectiveCatalogSource(ctx: CrmContext): Promise<'warehouse' | 'pos'> {
+export async function resolveEffectiveCatalogSource(ctx: CrmContext): Promise<{
+  source: CrmCatalogSource;
+  warehouseActive: boolean;
+  posActive: boolean;
+  defaultWarehouseId: string | null;
+}> {
   const preferred = ctx.settings.catalog_source;
-  const { data: features } = await ctx.service
-    .from('tenant_features')
-    .select('feature_key, enabled, contracted')
-    .eq('tenant_id', ctx.tenantId)
-    .in('feature_key', ['warehouse.inventory', 'commerce.pos']);
+  const [{ data: features }, { data: whSettings }] = await Promise.all([
+    ctx.service
+      .from('tenant_features')
+      .select('feature_key, enabled, contracted')
+      .eq('tenant_id', ctx.tenantId)
+      .in('feature_key', ['warehouse.inventory', 'commerce.pos']),
+    ctx.service
+      .from('warehouse_settings')
+      .select('default_warehouse_id')
+      .eq('tenant_id', ctx.tenantId)
+      .maybeSingle(),
+  ]);
 
-  const whOn = Boolean(
-    features?.some((f) => f.feature_key === 'warehouse.inventory' && f.enabled && f.contracted),
+  const warehouseActive = Boolean(
+    features?.some(
+      (f) => f.feature_key === 'warehouse.inventory' && f.enabled && f.contracted !== false,
+    ),
   );
-  const posOn = Boolean(
-    features?.some((f) => f.feature_key === 'commerce.pos' && f.enabled && f.contracted),
+  const posActive = Boolean(
+    features?.some(
+      (f) => f.feature_key === 'commerce.pos' && f.enabled && f.contracted !== false,
+    ),
   );
 
-  if (preferred === 'warehouse' && whOn) return 'warehouse';
-  if (preferred === 'pos' && posOn) return 'pos';
-  if (whOn) return 'warehouse';
-  if (posOn) return 'pos';
-  return preferred;
+  const defaultWarehouseId =
+    ctx.settings.default_warehouse_id ??
+    (whSettings as { default_warehouse_id?: string | null } | null)?.default_warehouse_id ??
+    null;
+
+  let source: CrmCatalogSource = 'crm';
+  if (preferred === 'crm') source = 'crm';
+  else if (preferred === 'warehouse' && warehouseActive) source = 'warehouse';
+  else if (preferred === 'pos' && posActive) source = 'pos';
+  else if (warehouseActive) source = 'warehouse';
+  else if (posActive) source = 'pos';
+  else source = 'crm';
+
+  return { source, warehouseActive, posActive, defaultWarehouseId };
 }
 
 export async function loadCrmCatalog(
   ctx: CrmContext,
   opts: { includeExcluded?: boolean; query?: string } = {},
-): Promise<{ source: 'warehouse' | 'pos'; canManageExcluded: boolean; items: CrmCatalogProduct[] }> {
-  const source = await resolveEffectiveCatalogSource(ctx);
+): Promise<{
+  source: CrmCatalogSource;
+  warehouseActive: boolean;
+  posActive: boolean;
+  defaultWarehouseId: string | null;
+  canManageExcluded: boolean;
+  items: CrmCatalogProduct[];
+}> {
+  const { source, warehouseActive, posActive, defaultWarehouseId } =
+    await resolveEffectiveCatalogSource(ctx);
   const canManageExcluded = canAccessExcludedProducts(ctx);
 
   const { data: rulesRows } = await ctx.service
@@ -85,7 +122,7 @@ export async function loadCrmCatalog(
     const { data: whItems } = await ctx.service
       .from('warehouse_items')
       .select(
-        'id, sku, name, track_stock, price_usd, tax_rate, min_stock, status, warehouse_categories(name), warehouse_units(symbol), warehouse_balances(on_hand, reserved)',
+        'id, sku, name, description, track_stock, price_usd, tax_rate, min_stock, status, warehouse_categories(name), warehouse_units(symbol), warehouse_balances(warehouse_id, on_hand, reserved)',
       )
       .eq('tenant_id', ctx.tenantId)
       .eq('status', 'active')
@@ -99,16 +136,27 @@ export async function loadCrmCatalog(
       const unit = Array.isArray(row.warehouse_units)
         ? row.warehouse_units[0]
         : row.warehouse_units;
-      const balances = (row.warehouse_balances ?? []) as Array<{ on_hand: number; reserved: number }>;
-      const available = balances.reduce(
-        (sum, b) => sum + (num(b.on_hand) - num(b.reserved)),
+      const balances = (row.warehouse_balances ?? []) as Array<{
+        warehouse_id: string;
+        on_hand: number;
+        reserved: number;
+      }>;
+      const relevantBalances = defaultWarehouseId
+        ? balances.filter((b) => b.warehouse_id === defaultWarehouseId)
+        : balances;
+      const effectiveBalances = relevantBalances.length > 0 ? relevantBalances : balances;
+      const available = effectiveBalances.reduce(
+        (sum, b) => sum + Math.max(0, num(b.on_hand) - num(b.reserved)),
         0,
       );
       const minStock = num(row.min_stock);
       const trackStock = row.track_stock !== false;
       const basePrice = num(row.price_usd);
       const rule = rulesMap.get(String(row.id));
-      const customPrice = rule?.custom_price !== null && rule?.custom_price !== undefined ? num(rule.custom_price) : null;
+      const customPrice =
+        rule?.custom_price !== null && rule?.custom_price !== undefined
+          ? num(rule.custom_price)
+          : null;
       const discountPct = num(rule?.discount_percent);
       const effectiveBeforeDisc = customPrice ?? basePrice;
       const effectivePrice = Math.max(
@@ -119,15 +167,17 @@ export async function loadCrmCatalog(
       let stockBadge: CrmCatalogProduct['stock_badge'] = 'disponible';
       if (!trackStock) stockBadge = 'servicio';
       else if (available <= 0) stockBadge = 'agotado';
-      else if (available <= minStock) stockBadge = 'bajo_stock';
+      else if (available <= Math.max(1, minStock)) stockBadge = 'bajo_stock';
 
       return {
         source_type: 'warehouse',
         source_id: row.id,
         sku: row.sku,
         name: row.name,
+        description: row.description ?? null,
         category: cat?.name ?? 'General',
         unit: unit?.symbol ?? 'und',
+        image_url: null,
         track_stock: trackStock,
         available_stock: Math.round(available * 1000) / 1000,
         min_stock: minStock,
@@ -140,7 +190,7 @@ export async function loadCrmCatalog(
         stock_badge: stockBadge,
       };
     });
-  } else {
+  } else if (source === 'pos') {
     const { data: posItems } = await ctx.service
       .from('pos_products')
       .select('id, sku, name, category, is_service, price_usd, tax_rate_percent, stock_quantity, status')
@@ -154,7 +204,10 @@ export async function loadCrmCatalog(
       const available = num(row.stock_quantity);
       const basePrice = num(row.price_usd);
       const rule = rulesMap.get(String(row.id));
-      const customPrice = rule?.custom_price !== null && rule?.custom_price !== undefined ? num(rule.custom_price) : null;
+      const customPrice =
+        rule?.custom_price !== null && rule?.custom_price !== undefined
+          ? num(rule.custom_price)
+          : null;
       const discountPct = num(rule?.discount_percent);
       const effectiveBeforeDisc = customPrice ?? basePrice;
       const effectivePrice = Math.max(
@@ -172,8 +225,10 @@ export async function loadCrmCatalog(
         source_id: row.id,
         sku: row.sku,
         name: row.name,
+        description: null,
         category: row.category || 'General',
         unit: 'und',
+        image_url: null,
         track_stock: trackStock,
         available_stock: Math.round(available * 1000) / 1000,
         min_stock: 5,
@@ -186,6 +241,61 @@ export async function loadCrmCatalog(
         stock_badge: stockBadge,
       };
     });
+  } else {
+    // Modo Independiente (Solo CRM): tabla crm_products
+    const { data: crmItems, error } = await ctx.service
+      .from('crm_products')
+      .select('*')
+      .eq('tenant_id', ctx.tenantId)
+      .neq('status', 'archived')
+      .order('name')
+      .limit(1000);
+
+    if (!error) {
+      items = (crmItems ?? []).map((row: any) => {
+        const trackStock = row.track_stock !== false;
+        const available = num(row.stock_quantity);
+        const minStock = num(row.min_stock || 5);
+        const basePrice = num(row.price_usd);
+        const rule = rulesMap.get(String(row.id));
+        const customPrice =
+          rule?.custom_price !== null && rule?.custom_price !== undefined
+            ? num(rule.custom_price)
+            : null;
+        const discountPct = num(rule?.discount_percent);
+        const effectiveBeforeDisc = customPrice ?? basePrice;
+        const effectivePrice = Math.max(
+          0,
+          Math.round(effectiveBeforeDisc * (1 - discountPct / 100) * 100) / 100,
+        );
+
+        let stockBadge: CrmCatalogProduct['stock_badge'] = 'disponible';
+        if (!trackStock) stockBadge = 'servicio';
+        else if (available <= 0) stockBadge = 'agotado';
+        else if (available <= Math.max(1, minStock)) stockBadge = 'bajo_stock';
+
+        return {
+          source_type: 'crm',
+          source_id: row.id,
+          sku: row.sku,
+          name: row.name,
+          description: row.description ?? null,
+          category: row.category || 'General',
+          unit: row.unit || 'und',
+          image_url: row.image_url ?? null,
+          track_stock: trackStock,
+          available_stock: Math.round(available * 1000) / 1000,
+          min_stock: minStock,
+          base_price_usd: basePrice,
+          custom_price_usd: customPrice,
+          discount_percent: discountPct,
+          effective_price_usd: effectivePrice,
+          tax_rate: num(row.tax_rate),
+          is_excluded: Boolean(rule?.is_excluded) || row.status === 'inactive',
+          stock_badge: stockBadge,
+        };
+      });
+    }
   }
 
   if (!(opts.includeExcluded && canManageExcluded)) {
@@ -202,5 +312,12 @@ export async function loadCrmCatalog(
     );
   }
 
-  return { source, canManageExcluded, items };
+  return {
+    source,
+    warehouseActive,
+    posActive,
+    defaultWarehouseId,
+    canManageExcluded,
+    items,
+  };
 }

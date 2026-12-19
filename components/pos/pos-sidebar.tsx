@@ -395,11 +395,12 @@ export function PosSidebar() {
                   style={{ borderColor: `color-mix(in srgb, ${secondaryColor} 50%, transparent)` }}
                 >
                   {[
-                    { label: 'Resumen CRM', href: '', icon: LayoutDashboard },
-                    { label: 'Clientes 360°', href: '/customers', icon: Users },
-                    { label: 'Ventas / Pipeline', href: '/sales', icon: TrendingUp },
-                    { label: 'Tareas', href: '/tasks', icon: ListTodo },
-                    { label: 'Políticas CRM', href: '/settings', icon: Settings },
+                    { label: 'Resumen', href: '', icon: LayoutDashboard },
+                    { label: 'Clientes', href: '/customers', icon: Users },
+                    { label: 'Pedidos', href: '/orders', icon: Receipt },
+                    { label: 'Ventas', href: '/sales', icon: TrendingUp },
+                    { label: 'Seguimiento', href: '/tasks', icon: ListTodo },
+                    { label: 'Configuración', href: '/settings', icon: Settings },
                   ].map((item) => {
                     const Icon = item.icon;
                     return (

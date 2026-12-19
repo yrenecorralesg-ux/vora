@@ -9,24 +9,23 @@ import { hasConfigPermission } from '@/lib/tenant-api-auth';
 import { isFullCrossModuleRole } from '@/lib/role-modules';
 import { CrmModuleSidebar } from '@/components/crm/crm-module-sidebar';
 import { CrmBackBar } from '@/components/crm/crm-back-bar';
+import { CrmAutoSync } from '@/components/crm/crm-auto-sync';
 
 export const dynamic = 'force-dynamic';
 
 const LINK_RULES: { href: string; permission?: CrmPermission; fn?: CrmFunction }[] = [
   { href: '', permission: 'crm.dashboard.view', fn: 'crm_dashboard' },
   { href: '/customers', permission: 'crm.customers.view', fn: 'crm_customers' },
+  { href: '/orders', permission: 'crm.orders.manage', fn: 'crm_orders' },
   { href: '/sales', permission: 'crm.sales.view', fn: 'crm_sales' },
   { href: '/tasks', permission: 'crm.tasks.manage', fn: 'crm_tasks' },
-  { href: '/segments', permission: 'crm.segments.view', fn: 'crm_segments' },
-  { href: '/orders', permission: 'crm.orders.manage', fn: 'crm_orders' },
-  { href: '/auto-orders', permission: 'crm.auto_orders.manage', fn: 'crm_auto_orders' },
   { href: '/capture', permission: 'crm.fairs.manage', fn: 'crm_capture_fairs' },
-  { href: '/products', permission: 'crm.products.manage', fn: 'crm_products' },
+  { href: '/auto-orders', permission: 'crm.auto_orders.manage', fn: 'crm_auto_orders' },
+  { href: '/segments', permission: 'crm.segments.view', fn: 'crm_segments' },
   { href: '/conversations', permission: 'crm.conversations.manage', fn: 'crm_conversations' },
   { href: '/campaigns', permission: 'crm.campaigns.manage', fn: 'crm_campaigns' },
-  { href: '/predictive', permission: 'crm.predictive.view', fn: 'crm_predictive' },
-  { href: '/integrations', permission: 'crm.integrations.manage' },
-  { href: '/portal', permission: 'crm.portal.use', fn: 'crm_client_portal' },
+  { href: '/reports', permission: 'crm.dashboard.view', fn: 'crm_reports' },
+  { href: '/products', permission: 'crm.products.manage', fn: 'crm_products' },
   { href: '/settings', permission: 'crm.configure', fn: 'crm_settings' },
 ];
 
@@ -34,14 +33,6 @@ function hiddenLinks(ctx: CrmContext): string[] {
   return LINK_RULES.filter((r) => {
     if (r.permission && !ctx.can(r.permission)) return true;
     if (r.fn && !ctx.functions[r.fn]) return true;
-    if (
-      r.href === '/integrations' &&
-      !ctx.functions.crm_shopify_sync &&
-      !ctx.functions.crm_siigo_sync &&
-      !ctx.functions.crm_whatsapp_bot
-    ) {
-      return true;
-    }
     return false;
   }).map((r) => r.href);
 }
@@ -76,10 +67,14 @@ export default async function CrmLayout({
 
   const fullCross = isFullCrossModuleRole(ctx.role);
   const posActive = Boolean(
-    crossFeatures?.some((f) => f.feature_key === 'commerce.pos' && f.enabled && f.contracted),
+    crossFeatures?.some(
+      (f) => f.feature_key === 'commerce.pos' && f.enabled && f.contracted !== false,
+    ),
   );
   const whActive = Boolean(
-    crossFeatures?.some((f) => f.feature_key === 'warehouse.inventory' && f.enabled && f.contracted),
+    crossFeatures?.some(
+      (f) => f.feature_key === 'warehouse.inventory' && f.enabled && f.contracted !== false,
+    ),
   );
 
   const primaryColor = branding?.primary_color || '#144D37';
@@ -101,6 +96,7 @@ export default async function CrmLayout({
       <CrmModuleSidebar
         slug={params.slug}
         tenantName={ctx.tenantName}
+        userRole={ctx.role}
         hidden={hidden}
         canAccessPos={fullCross && posActive}
         canAccessWarehouse={fullCross && whActive}
@@ -117,6 +113,7 @@ export default async function CrmLayout({
           <CrmBackBar slug={params.slug} />
           {children}
         </div>
+        <CrmAutoSync slug={params.slug} isClientRole={ctx.role === 'crm_client'} />
       </main>
     </div>
   );

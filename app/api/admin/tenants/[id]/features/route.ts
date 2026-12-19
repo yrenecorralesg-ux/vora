@@ -12,7 +12,7 @@ const schema = z.object({
         config: z
           .object({
             functions: z.record(z.boolean()).optional(),
-            catalog_source: z.enum(['warehouse', 'pos']).optional(),
+            catalog_source: z.enum(['crm', 'warehouse', 'pos']).optional(),
             pos_stock_policy: z.enum(['strict_block', 'warn_and_allow', 'allow_unrestricted']).optional(),
           })
           .catchall(z.unknown())

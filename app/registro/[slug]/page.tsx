@@ -9,7 +9,7 @@ export default async function PublicRegistroPage({
   searchParams,
 }: {
   params: { slug: string };
-  searchParams?: { fair?: string; advisor?: string };
+  searchParams?: { fair?: string; fair_id?: string; advisor?: string };
 }) {
   const service = getSupabaseServiceClient();
   const { data: tenant } = await service
@@ -30,7 +30,7 @@ export default async function PublicRegistroPage({
       .maybeSingle(),
     service
       .from('crm_fairs')
-      .select('name, stand_number')
+      .select('id, name, stand_number')
       .eq('tenant_id', tenant.id)
       .eq('status', 'active')
       .order('start_date', { ascending: false })
@@ -53,6 +53,7 @@ export default async function PublicRegistroPage({
       primaryColor={branding?.primary_color || '#144D37'}
       logoUrl={branding?.logo_url ?? null}
       prefilledFair={prefilledFair}
+      prefilledFairId={searchParams?.fair_id || activeFair?.id || null}
       prefilledAdvisor={searchParams?.advisor || 'Equipo en Stand'}
     />
   );

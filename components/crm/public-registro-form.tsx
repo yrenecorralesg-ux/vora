@@ -11,6 +11,7 @@ export function PublicRegistroForm({
   primaryColor,
   logoUrl,
   prefilledFair,
+  prefilledFairId = null,
   prefilledAdvisor,
 }: {
   slug: string;
@@ -18,11 +19,13 @@ export function PublicRegistroForm({
   primaryColor: string;
   logoUrl: string | null;
   prefilledFair: string;
+  prefilledFairId?: string | null;
   prefilledAdvisor: string;
 }) {
   const [form, setForm] = useState({
     first_name: '',
     last_name: '',
+    document_number: '',
     phone: '',
     email: '',
     address: '',
@@ -42,6 +45,7 @@ export function PublicRegistroForm({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
+          fair_id: prefilledFairId || null,
           fair_name: prefilledFair,
           advisor_name: prefilledAdvisor,
         }),

@@ -1,12 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getSupabaseServiceClient } from '@/lib/supabase-server';
+import { linkOrCreatePosCustomerFromCrm } from '@/lib/crm/pos-sync';
 
 export const dynamic = 'force-dynamic';
 
 const publicSubmitSchema = z.object({
   first_name: z.string().trim().min(1, 'El nombre es obligatorio.').max(100),
   last_name: z.string().trim().max(100).optional().default(''),
+  document_number: z.string().trim().max(40).optional().default(''),
   phone: z.string().trim().max(50).optional().default(''),
   email: z.string().trim().email('Correo inválido.').max(254).optional().or(z.literal('')),
   address: z.string().trim().max(300).optional().default(''),
@@ -91,11 +93,23 @@ export async function POST(
     customerId = existing?.id ?? null;
   }
   if (!customerId) {
+    const posCustomerId = d.document_number
+      ? await linkOrCreatePosCustomerFromCrm(service, tenant.id, {
+          name: fullName,
+          documentNumber: d.document_number,
+          phone: d.phone || null,
+          email: d.email || null,
+          address: d.address || null,
+        })
+      : null;
+
     const { data: newCust } = await service
       .from('crm_customers')
       .insert({
         tenant_id: tenant.id,
+        pos_customer_id: posCustomerId,
         name: fullName,
+        document_number: d.document_number || null,
         email: d.email || null,
         phone: d.phone || null,
         address: d.address || null,

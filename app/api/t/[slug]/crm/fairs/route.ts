@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { auditCrm, authorizeCrm, crmDbErrorResponse, CRM_FULL_ACCESS_ROLES, type CrmContext } from '@/lib/crm/access';
+import { getCrossModuleFlags } from '@/lib/crm/queries';
+import { loadCrmCatalog } from '@/lib/crm/catalog-bridge';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -41,7 +43,7 @@ export async function GET(
     return NextResponse.json({ error: 'Acceso a ferias restringido por política operativa.' }, { status: 403 });
   }
 
-  const [{ data: fairs, error }, { data: submissions }] = await Promise.all([
+  const [{ data: fairs, error }, { data: submissions }, customersRes, modules, catalog] = await Promise.all([
     ctx.service
       .from('crm_fairs')
       .select('*')
@@ -54,6 +56,14 @@ export async function GET(
       .eq('tenant_id', ctx.tenantId)
       .order('created_at', { ascending: false })
       .limit(200),
+    ctx.service
+      .from('crm_customers')
+      .select('id, name, phone, email, address')
+      .eq('tenant_id', ctx.tenantId)
+      .order('name')
+      .limit(300),
+    getCrossModuleFlags(ctx.service, ctx.tenantId),
+    loadCrmCatalog(ctx),
   ]);
 
   if (error) return crmDbErrorResponse(error, 'No se pudieron cargar las ferias.');
@@ -62,6 +72,11 @@ export async function GET(
     ok: true,
     fairs: fairs ?? [],
     submissions: submissions ?? [],
+    customers: customersRes.data ?? [],
+    catalog: catalog.items,
+    modules,
+    currencyCode: ctx.settings.currency_code || 'USD',
+    currencyLocale: ctx.settings.currency_locale || 'es-VE',
   });
 }
 

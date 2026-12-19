@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { auditCrm, authorizeCrm, crmDbErrorResponse } from '@/lib/crm/access';
-import { linkOrCreatePosCustomerFromCrm } from '@/lib/crm/pos-sync';
+import {
+  linkOrCreatePosCustomerFromCrm,
+  syncCrmCustomerUpdateToPos,
+} from '@/lib/crm/pos-sync';
 import { canSeeGlobalAdvisorMetrics } from '@/lib/crm/queries';
 
 export const dynamic = 'force-dynamic';
@@ -145,6 +148,13 @@ export async function PATCH(
       phone: d.phone ?? existing.phone,
       email: d.email ?? existing.email,
       address: d.address ?? existing.address,
+    });
+  } else if (posCustomerId && (d.name || d.phone !== undefined || d.email !== undefined || d.address !== undefined)) {
+    await syncCrmCustomerUpdateToPos(ctx.service, ctx.tenantId, posCustomerId, {
+      name: d.name,
+      phone: d.phone,
+      email: d.email,
+      address: d.address,
     });
   }
 

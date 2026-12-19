@@ -31,11 +31,11 @@ export async function GET(
     // 2. Consultar tenant_features
     const { data: tfRows } = await supabase
       .from('tenant_features')
-      .select('feature_key, enabled, config')
+      .select('feature_key, enabled, contracted, config')
       .eq('tenant_id', tenant.id);
 
     const posFeature = (tfRows || []).find((f) => f.feature_key === 'commerce.pos');
-    const isModuleEnabled = posFeature ? Boolean(posFeature.enabled) : true;
+    const isModuleEnabled = posFeature ? Boolean(posFeature.enabled && posFeature.contracted !== false) : true;
 
     // Catálogo base de funciones POS
     const catalogPos = CRM_MODULES_CATALOG['commerce.pos'];
@@ -46,9 +46,9 @@ export async function GET(
 
     // Warehouse / CRM activos: habilitan accesos cruzados en la barra lateral.
     const whFeature = (tfRows || []).find((f) => f.feature_key === 'warehouse.inventory');
-    const isWarehouseEnabled = Boolean(whFeature?.enabled);
+    const isWarehouseEnabled = Boolean(whFeature?.enabled && whFeature?.contracted !== false);
     const crmFeature = (tfRows || []).find((f) => f.feature_key === 'crm.suite');
-    const isCrmEnabled = Boolean(crmFeature?.enabled);
+    const isCrmEnabled = Boolean(crmFeature?.enabled && crmFeature?.contracted !== false);
     // Política efectiva y origen del catálogo (misma regla que aplica el servidor al vender).
     const posConfig = await loadPosConfig(supabase, tenant.id);
     const stockPolicy = posConfig.stockPolicy;

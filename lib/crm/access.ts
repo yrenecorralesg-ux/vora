@@ -50,6 +50,7 @@ export type CrmFunction =
   | 'crm_campaigns'
   | 'crm_email_channel'
   | 'crm_predictive'
+  | 'crm_reports'
   | 'crm_automation_followups'
   | 'crm_shopify_sync'
   | 'crm_siigo_sync'
@@ -65,7 +66,14 @@ export const CRM_FUNCTION_DEFAULTS: Record<CrmFunction, boolean> = (() => {
 })();
 
 export interface CrmOperationalSettings {
-  catalog_source: 'warehouse' | 'pos';
+  catalog_source: 'crm' | 'warehouse' | 'pos';
+  currency_code: string;
+  currency_locale: string;
+  custom_sale_origins: string[];
+  summary_title: string | null;
+  summary_subtitle: string | null;
+  warehouse_stock_mode: 'none' | 'reserve_on_confirm' | 'deduct_on_confirm';
+  default_warehouse_id: string | null;
   shopify_auto_sync_orders: boolean;
   shopify_sync_stock: boolean;
   siigo_auto_invoice_on_won: boolean;
@@ -83,6 +91,13 @@ export interface CrmOperationalSettings {
 
 export const DEFAULT_CRM_SETTINGS: CrmOperationalSettings = {
   catalog_source: 'warehouse',
+  currency_code: 'USD',
+  currency_locale: 'es-VE',
+  custom_sale_origins: [],
+  summary_title: null,
+  summary_subtitle: null,
+  warehouse_stock_mode: 'deduct_on_confirm',
+  default_warehouse_id: null,
   shopify_auto_sync_orders: true,
   shopify_sync_stock: true,
   siigo_auto_invoice_on_won: false,
@@ -206,8 +221,8 @@ async function loadContext(
     };
   }
 
-  let effectiveSettings = settingsRow as CrmOperationalSettings | null;
-  if (!effectiveSettings) {
+  let rawSettings = settingsRow as Partial<CrmOperationalSettings> | null;
+  if (!rawSettings) {
     const { error } = await service.rpc('crm_bootstrap', { p_tenant: access.tenantId });
     if (error) {
       return {
@@ -222,8 +237,25 @@ async function loadContext(
       .select('*')
       .eq('tenant_id', access.tenantId)
       .maybeSingle();
-    effectiveSettings = (reloaded as CrmOperationalSettings | null) ?? DEFAULT_CRM_SETTINGS;
+    rawSettings = (reloaded as Partial<CrmOperationalSettings> | null) ?? null;
   }
+
+  const effectiveSettings: CrmOperationalSettings = {
+    ...DEFAULT_CRM_SETTINGS,
+    ...(rawSettings ?? {}),
+    custom_sale_origins: Array.isArray(rawSettings?.custom_sale_origins)
+      ? rawSettings!.custom_sale_origins
+      : [],
+    metrics_allowed_advisors: Array.isArray(rawSettings?.metrics_allowed_advisors)
+      ? rawSettings!.metrics_allowed_advisors
+      : [],
+    fair_allowed_advisors: Array.isArray(rawSettings?.fair_allowed_advisors)
+      ? rawSettings!.fair_allowed_advisors
+      : [],
+    excluded_products_allowed_users: Array.isArray(rawSettings?.excluded_products_allowed_users)
+      ? rawSettings!.excluded_products_allowed_users
+      : [],
+  };
 
   const configured =
     ((feature.config as { functions?: Record<string, boolean> } | null)?.functions ?? {});

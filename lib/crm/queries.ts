@@ -9,6 +9,12 @@ export interface TenantAdvisor {
   role: string;
 }
 
+export interface CrossModuleFlags {
+  posActive: boolean;
+  warehouseActive: boolean;
+  exchangeRate: number | null;
+}
+
 export function canSeeGlobalAdvisorMetrics(ctx: CrmContext): boolean {
   if (CRM_FULL_ACCESS_ROLES.includes(ctx.role) || ctx.role === 'crm_supervisor') {
     return true;
@@ -27,6 +33,40 @@ export function canSeeGlobalAdvisorMetrics(ctx: CrmContext): boolean {
   return false;
 }
 
+export async function getCrossModuleFlags(
+  service: SupabaseClient,
+  tenantId: string,
+): Promise<CrossModuleFlags> {
+  const [{ data: features }, { data: posSettings }] = await Promise.all([
+    service
+      .from('tenant_features')
+      .select('feature_key, enabled, contracted')
+      .eq('tenant_id', tenantId)
+      .in('feature_key', ['commerce.pos', 'warehouse.inventory']),
+    service
+      .from('pos_tenant_settings')
+      .select('active_exchange_rate')
+      .eq('tenant_id', tenantId)
+      .maybeSingle(),
+  ]);
+
+  const posActive = Boolean(
+    features?.some((f) => f.feature_key === 'commerce.pos' && f.enabled && f.contracted !== false),
+  );
+  const warehouseActive = Boolean(
+    features?.some(
+      (f) => f.feature_key === 'warehouse.inventory' && f.enabled && f.contracted !== false,
+    ),
+  );
+  const rawRate = Number((posSettings as { active_exchange_rate?: number } | null)?.active_exchange_rate ?? 0);
+
+  return {
+    posActive,
+    warehouseActive,
+    exchangeRate: posActive && Number.isFinite(rawRate) && rawRate > 0 ? rawRate : null,
+  };
+}
+
 export async function listTenantAdvisors(
   service: SupabaseClient,
   tenantId: string,
@@ -36,7 +76,7 @@ export async function listTenantAdvisors(
     .select('auth_user_id, role')
     .eq('tenant_id', tenantId)
     .eq('status', 'active')
-    .in('role', ['tenant_admin', 'crm_admin', 'crm_supervisor', 'crm_advisor', 'pos_sales_rep', 'member']);
+    .in('role', ['tenant_admin', 'crm_admin', 'crm_supervisor', 'crm_advisor', 'member']);
 
   const rows = memberships ?? [];
   const advisors = await Promise.all(

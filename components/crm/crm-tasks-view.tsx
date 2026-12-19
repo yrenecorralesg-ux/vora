@@ -1,69 +1,124 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Circle, ListTodo, Loader2, Play, Plus, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import {
+  CheckCircle2,
+  Circle,
+  ListTodo,
+  Loader2,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { CrmPageHeader } from '@/components/crm/crm-page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 
 interface TaskRow {
   id: string;
+  customer_id?: string | null;
   title: string;
   task_type: string;
   client_name: string;
   assigned_advisor_name: string;
   due_date: string;
   status: 'pendiente' | 'en_progreso' | 'completada' | 'vencida';
-  automation_rule: string | null;
   notes: string | null;
+}
+
+const TASK_TYPE_LABELS: Record<string, string> = {
+  contacto: 'Contacto inicial',
+  recompra: 'Recordatorio de recompra',
+  seguimiento: 'Seguimiento general',
+  feria: 'Seguimiento de feria',
+  cotizacion: 'Cotización pendiente',
+};
+
+function formatFriendlyDue(dateStr: string): { text: string; tone: string } {
+  if (!dateStr) return { text: 'Sin fecha', tone: 'text-slate-500' };
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length < 3) return { text: dateStr, tone: 'text-slate-600' };
+  const target = new Date(parts[0], parts[1] - 1, parts[2]);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((target.getTime() - today.getTime()) / 86_400_000);
+
+  if (diffDays === 0) return { text: 'Hoy', tone: 'text-amber-700 font-bold' };
+  if (diffDays === 1) return { text: 'Mañana', tone: 'text-sky-700 font-semibold' };
+  if (diffDays === -1) return { text: 'Venció ayer', tone: 'text-rose-600 font-bold' };
+  if (diffDays < -1) return { text: `Vencida (${Math.abs(diffDays)} días)`, tone: 'text-rose-600 font-bold' };
+  const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  return { text: `${parts[2]} ${months[parts[1] - 1]} ${parts[0]}`, tone: 'text-slate-600' };
 }
 
 export function CrmTasksView({
   slug,
-  automationEnabled,
 }: {
   slug: string;
-  automationEnabled: boolean;
+  automationEnabled?: boolean;
 }) {
+  const searchParams = useSearchParams();
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [customers, setCustomers] = useState<Array<{ id: string; name: string }>>([]);
   const [advisors, setAdvisors] = useState<Array<{ user_id: string; name: string }>>([]);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pendiente' | 'completada'>('pendiente');
   const [loading, setLoading] = useState(true);
-  const [runningAuto, setRunningAuto] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     customer_id: '',
     title: '',
-    task_type: 'contacto',
+    task_type: 'seguimiento',
     client_name: '',
     assigned_advisor_id: '',
-    due_date: '',
+    due_date: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
     notes: '',
   });
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const sp = new URLSearchParams();
-      if (statusFilter) sp.set('status', statusFilter);
-      const res = await fetch(`/api/t/${slug}/crm/tasks?${sp.toString()}`, { cache: 'no-store' });
+      const res = await fetch(`/api/t/${slug}/crm/tasks`, { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data.ok) {
-        setTasks(data.tasks);
+        setTasks(data.tasks ?? []);
         setCustomers(data.customers ?? []);
         setAdvisors(data.advisors ?? []);
       }
     } finally {
       setLoading(false);
     }
-  }, [slug, statusFilter]);
+  }, [slug]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const cid = searchParams?.get('customer_id');
+    if (cid && customers.length > 0) {
+      const c = customers.find((x) => x.id === cid);
+      if (c) {
+        setForm((prev) => ({
+          ...prev,
+          customer_id: c.id,
+          client_name: c.name,
+          title: prev.title || `Contactar a ${c.name}`,
+        }));
+        setShowCreate(true);
+      }
+    }
+  }, [searchParams, customers]);
+
+  const visibleTasks = useMemo(() => {
+    if (statusFilter === 'all') return tasks;
+    if (statusFilter === 'completada') return tasks.filter((t) => t.status === 'completada');
+    return tasks.filter((t) => t.status !== 'completada');
+  }, [tasks, statusFilter]);
 
   async function toggleDone(t: TaskRow) {
     const nextStatus = t.status === 'completada' ? 'pendiente' : 'completada';
@@ -75,20 +130,12 @@ export function CrmTasksView({
     if (res.ok) await load();
   }
 
-  async function runAutomation() {
-    setRunningAuto(true);
-    setMsg(null);
-    try {
-      const res = await fetch(`/api/t/${slug}/crm/automation/run`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setMsg(data.error || 'No se pudo ejecutar la automatización.');
-        return;
-      }
-      setMsg(`Automatización ejecutada: ${data.tasksCreated} tareas nuevas. ${data.details?.join(' ')}`);
+  async function handleDelete(id: string) {
+    if (!confirm('¿Eliminar este seguimiento?')) return;
+    const res = await fetch(`/api/t/${slug}/crm/tasks/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setFeedback('Seguimiento eliminado.');
       await load();
-    } finally {
-      setRunningAuto(false);
     }
   }
 
@@ -113,12 +160,13 @@ export function CrmTasksView({
         setForm({
           customer_id: '',
           title: '',
-          task_type: 'contacto',
+          task_type: 'seguimiento',
           client_name: '',
           assigned_advisor_id: '',
-          due_date: '',
+          due_date: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
           notes: '',
         });
+        setFeedback('Seguimiento agendado correctamente.');
         await load();
       }
     } finally {
@@ -126,65 +174,57 @@ export function CrmTasksView({
     }
   }
 
+  const pendingCount = tasks.filter((t) => t.status !== 'completada').length;
+  const doneCount = tasks.filter((t) => t.status === 'completada').length;
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E4E0D6] bg-white p-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--crm-primary,#144D37)]/10 text-[var(--crm-primary,#144D37)]">
-            <ListTodo className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">Tareas y Seguimiento</h1>
-            <p className="text-xs text-slate-500">
-              {tasks.filter((t) => t.status !== 'completada').length} pendientes de {tasks.length} tareas
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {automationEnabled && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={runningAuto}
-              onClick={runAutomation}
-              className="gap-1.5 rounded-xl border-[#E4E0D6] text-xs"
-            >
-              {runningAuto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-              Ejecutar reglas 45d / 72h
-            </Button>
-          )}
+    <div className="space-y-4">
+      <CrmPageHeader
+        slug={slug}
+        title="Seguimiento"
+        subtitle={`Agenda de compromisos, llamadas y recordatorios comerciales · ${pendingCount} pendientes`}
+        icon={<ListTodo className="h-5 w-5" />}
+        onRefreshDone={() => void load()}
+        actions={
           <Button
             type="button"
             size="sm"
             onClick={() => setShowCreate(true)}
-            className="gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-white"
+            className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
           >
-            <Plus className="h-3.5 w-3.5" />
-            Nueva tarea
+            <Plus className="h-3.5 w-3.5" /> Nuevo seguimiento
           </Button>
-        </div>
-      </div>
+        }
+      />
 
-      {msg && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
-          {msg}
+      {feedback && (
+        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+          <span>{feedback}</span>
+          <button type="button" onClick={() => setFeedback(null)}>
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
-      <div className="flex items-center gap-2 rounded-2xl border border-[#E4E0D6] bg-white p-4">
-        {['', 'pendiente', 'en_progreso', 'completada', 'vencida'].map((s) => (
+      <div className="flex flex-wrap gap-2 rounded-2xl border border-[#E4E0D6] bg-white p-3">
+        {(
+          [
+            ['pendiente', `Pendientes (${pendingCount})`],
+            ['completada', `Completados (${doneCount})`],
+            ['all', `Todos (${tasks.length})`],
+          ] as const
+        ).map(([k, lbl]) => (
           <button
-            key={s || 'all'}
+            key={k}
             type="button"
-            onClick={() => setStatusFilter(s)}
+            onClick={() => setStatusFilter(k)}
             className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-              statusFilter === s
+              statusFilter === k
                 ? 'bg-[var(--crm-primary,#144D37)] text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            {s === '' ? 'Todas' : s.replace('_', ' ')}
+            {lbl}
           </button>
         ))}
       </div>
@@ -192,41 +232,87 @@ export function CrmTasksView({
       <div className="overflow-hidden rounded-2xl border border-[#E4E0D6] bg-white">
         {loading ? (
           <div className="flex items-center justify-center py-14 text-xs text-slate-500">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Cargando tareas...
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Cargando seguimientos...
           </div>
-        ) : tasks.length === 0 ? (
-          <div className="py-14 text-center text-xs text-slate-500">Sin tareas para mostrar.</div>
+        ) : visibleTasks.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-14 text-center px-4">
+            <ListTodo className="h-8 w-8 text-slate-300" />
+            <p className="mt-2 text-sm font-semibold text-slate-700">
+              {statusFilter === 'pendiente'
+                ? '¡Todo al día! No tienes seguimientos pendientes.'
+                : 'Sin seguimientos en esta vista.'}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowCreate(true)}
+              className="mt-4 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> Agendar seguimiento
+            </Button>
+          </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {tasks.map((t) => {
+            {visibleTasks.map((t) => {
+              const due = formatFriendlyDue(t.due_date);
               const done = t.status === 'completada';
               return (
-                <div key={t.id} className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-slate-50/70">
-                  <div className="flex items-start gap-3 min-w-0">
+                <div
+                  key={t.id}
+                  className="flex items-start justify-between gap-3 px-4 py-3.5 hover:bg-slate-50/70 text-xs"
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => void toggleDone(t)}
-                      className="mt-0.5 text-[var(--crm-primary,#144D37)]"
+                      className="mt-0.5 text-slate-400 hover:text-emerald-600"
+                      title={done ? 'Marcar pendiente' : 'Marcar completado'}
                     >
-                      {done ? <CheckCircle2 className="h-5 w-5" /> : <Circle className="h-5 w-5 text-slate-300" />}
+                      {done ? (
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                      ) : (
+                        <Circle className="h-5 w-5" />
+                      )}
                     </button>
-                    <div className="min-w-0">
-                      <p className={`text-xs font-semibold ${done ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`font-bold ${
+                          done ? 'line-through text-slate-400' : 'text-slate-900'
+                        }`}
+                      >
                         {t.title}
                       </p>
-                      <p className="text-[11px] text-slate-500">
-                        {t.client_name} · {t.assigned_advisor_name} · Vence: {t.due_date}
-                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                        <span className="font-semibold text-slate-700">{t.client_name}</span>
+                        <span>·</span>
+                        <Badge variant="outline" className="border-slate-200 bg-slate-50 text-[10px]">
+                          {TASK_TYPE_LABELS[t.task_type] ?? t.task_type}
+                        </Badge>
+                        <span>·</span>
+                        <span>{t.assigned_advisor_name}</span>
+                      </div>
+                      {t.notes && <p className="mt-1 text-[11px] text-slate-500">{t.notes}</p>}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {t.automation_rule && (
-                      <Badge className="bg-purple-100 text-purple-800 border-0 text-[10px]">
-                        Auto
-                      </Badge>
+                    <span className={`text-[11px] ${done ? 'text-slate-400' : due.tone}`}>
+                      {due.text}
+                    </span>
+                    {t.customer_id && (
+                      <Link
+                        href={`/t/${slug}/crm/customers`}
+                        className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-100"
+                      >
+                        Ver cliente
+                      </Link>
                     )}
-                    <Badge variant="outline" className="text-[10px] capitalize">{t.task_type}</Badge>
-                    <Badge variant="secondary" className="text-[10px] capitalize">{t.status}</Badge>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(t.id)}
+                      className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
               );
@@ -236,74 +322,104 @@ export function CrmTasksView({
       </div>
 
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <form onSubmit={handleCreate} className="w-full max-w-md space-y-3 rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h2 className="text-sm font-bold text-slate-900">Nueva Tarea CRM</h2>
-              <button type="button" onClick={() => setShowCreate(false)}>
-                <X className="h-4 w-4 text-slate-400" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">Agendar seguimiento</h2>
+              <button
+                type="button"
+                onClick={() => setShowCreate(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <select
-              value={form.customer_id}
-              onChange={(e) => {
-                const c = customers.find((x) => x.id === e.target.value);
-                setForm({ ...form, customer_id: e.target.value, client_name: c ? c.name : form.client_name });
-              }}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-xs"
-            >
-              <option value="">Cliente existente (opcional)</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-            <Input
-              required
-              placeholder="Título de tarea *"
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-            />
-            <Input
-              required
-              placeholder="Cliente *"
-              value={form.client_name}
-              onChange={(e) => setForm({ ...form, client_name: e.target.value })}
-            />
-            <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={handleCreate} className="space-y-3 text-xs">
+              <label className="block space-y-1">
+                <span className="font-semibold text-slate-700">Cliente</span>
+                <select
+                  value={form.customer_id}
+                  onChange={(e) => {
+                    const c = customers.find((x) => x.id === e.target.value);
+                    setForm({ ...form, customer_id: e.target.value, client_name: c?.name ?? form.client_name });
+                  }}
+                  className="h-9 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                >
+                  <option value="">Seleccionar cliente...</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Input
+                required
+                placeholder="Nombre del cliente *"
+                value={form.client_name}
+                onChange={(e) => setForm({ ...form, client_name: e.target.value })}
+                className="h-9 rounded-xl text-xs"
+              />
+              <Input
+                required
+                placeholder="¿Qué debes hacer? Ej: Llamar para confirmar reposición *"
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                className="h-9 rounded-xl text-xs"
+              />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <select
+                  value={form.task_type}
+                  onChange={(e) => setForm({ ...form, task_type: e.target.value })}
+                  className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                >
+                  {Object.entries(TASK_TYPE_LABELS).map(([k, lbl]) => (
+                    <option key={k} value={k}>
+                      {lbl}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  type="date"
+                  value={form.due_date}
+                  onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                  className="h-9 rounded-xl text-xs"
+                />
+              </div>
               <select
-                value={form.task_type}
-                onChange={(e) => setForm({ ...form, task_type: e.target.value })}
-                className="h-10 rounded-md border border-input bg-background px-3 text-xs"
+                value={form.assigned_advisor_id}
+                onChange={(e) => setForm({ ...form, assigned_advisor_id: e.target.value })}
+                className="h-9 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs"
               >
-                <option value="contacto">Contacto</option>
-                <option value="recompra">Recompra</option>
-                <option value="seguimiento">Seguimiento</option>
-                <option value="feria">Feria</option>
-                <option value="cotizacion">Cotización</option>
+                <option value="">Mi usuario actual</option>
+                {advisors.map((a) => (
+                  <option key={a.user_id} value={a.user_id}>
+                    {a.name}
+                  </option>
+                ))}
               </select>
               <Input
-                type="date"
-                value={form.due_date}
-                onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                placeholder="Notas adicionales (opcional)"
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                className="h-9 rounded-xl text-xs"
               />
-            </div>
-            <select
-              value={form.assigned_advisor_id}
-              onChange={(e) => setForm({ ...form, assigned_advisor_id: e.target.value })}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-xs"
-            >
-              <option value="">Asignarme a mí</option>
-              {advisors.map((a) => (
-                <option key={a.user_id} value={a.user_id}>{a.name}</option>
-              ))}
-            </select>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setShowCreate(false)}>Cancelar</Button>
-              <Button type="submit" disabled={saving} className="bg-[var(--crm-primary,#144D37)] text-white">
-                {saving ? 'Guardando...' : 'Crear tarea'}
-              </Button>
-            </div>
-          </form>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowCreate(false)}>
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={saving}
+                  className="bg-[var(--crm-primary,#144D37)] text-white"
+                >
+                  {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+                  Guardar
+                </Button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>
