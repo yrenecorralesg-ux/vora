@@ -4,7 +4,17 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  ArrowDownToLine,
+  ArrowLeftRight,
+  ArrowUpFromLine,
+  BarChart2,
   BarChart3,
+  Boxes,
+  Briefcase,
+  ChevronDown,
+  ClipboardCheck,
+  FileSpreadsheet,
+  History,
   LayoutDashboard,
   ListTodo,
   LogOut,
@@ -13,13 +23,17 @@ import {
   MessageSquare,
   Package,
   PieChart,
+  Receipt,
   RefreshCw,
+  ScanBarcode,
   Settings,
   ShoppingBag,
   ShoppingCart,
   Sliders,
   Store,
   TrendingUp,
+  Undo2,
+  UserCheck,
   Users,
   Warehouse,
   X,
@@ -61,6 +75,34 @@ const CRM_LINKS: NavLink[] = [
   // Grupo 3: Catálogo y Configuración
   { label: 'Productos', href: '/products', icon: Package, group: 'gestion' },
   { label: 'Configuración', href: '/settings', icon: Sliders, group: 'gestion' },
+];
+
+const POS_SUBMODULES = [
+  { label: 'Caja y Terminal', href: '/pos', icon: Store },
+  { label: 'Ventas', href: '/pos', icon: Receipt },
+  { label: 'Productos', href: '/pos', icon: Package },
+  { label: 'Clientes', href: '/pos', icon: Users },
+  { label: 'Reportes', href: '/pos', icon: BarChart2 },
+  { label: 'Personal & Roles', href: '/pos', icon: UserCheck },
+  { label: 'Configuración', href: '/pos', icon: Settings },
+];
+
+const WAREHOUSE_SUBMODULES = [
+  { label: 'Dashboard', href: '', icon: LayoutDashboard },
+  { label: 'Catálogo', href: '/catalog', icon: Package },
+  { label: 'Stock y alertas', href: '/stock', icon: Boxes },
+  { label: 'Entradas', href: '/receipts', icon: ArrowDownToLine },
+  { label: 'Salidas', href: '/issues', icon: ArrowUpFromLine },
+  { label: 'Ajustes', href: '/adjustments', icon: ClipboardCheck },
+  { label: 'Devoluciones', href: '/returns', icon: Undo2 },
+  { label: 'Transferencias', href: '/transfers', icon: ArrowLeftRight },
+  { label: 'Kardex', href: '/kardex', icon: History },
+  { label: 'Escaneo', href: '/scan', icon: ScanBarcode },
+  { label: 'Almacenes', href: '/warehouses', icon: Warehouse },
+  { label: 'Importaciones', href: '/imports', icon: FileSpreadsheet },
+  { label: 'Reportes', href: '/reports', icon: BarChart2 },
+  { label: 'Integración POS', href: '/pos', icon: ShoppingCart },
+  { label: 'Configuración', href: '/settings', icon: Settings },
 ];
 
 const CLIENT_LINKS: Array<{ label: string; href: string; icon: typeof Users }> = [
@@ -108,7 +150,7 @@ function Brand({
           {tenantName}
         </span>
         <span className="text-[11px] font-medium truncate" style={{ color: accentColor }}>
-          {userRole ? formatCrmRole(userRole) : 'CRM Comercial'}
+          {userRole ? formatCrmRole(userRole) : 'VORA CRM'}
         </span>
       </div>
     </div>
@@ -139,6 +181,10 @@ function NavContent({
   onNavigate?: () => void;
 }) {
   const router = useRouter();
+  const [crmExpanded, setCrmExpanded] = useState(true);
+  const [posExpanded, setPosExpanded] = useState(false);
+  const [whExpanded, setWhExpanded] = useState(false);
+
   const secondaryColor = branding?.secondaryColor || '#1E6B4E';
   const accentColor = branding?.accentColor || '#A9BEA5';
 
@@ -188,83 +234,171 @@ function NavContent({
   const groups: Array<NavLink['group']> = ['operacion', 'crecimiento', 'gestion'];
 
   return (
-    <nav aria-label="Navegación CRM" className="flex flex-1 flex-col gap-4 overflow-y-auto pr-1">
-      {groups.map((grp) => {
-        const items = visibleLinks.filter((l) => l.group === grp);
-        if (items.length === 0) return null;
-        return (
-          <div key={grp} className="space-y-1">
-            <p className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/45">
-              {GROUP_TITLES[grp]}
-            </p>
-            <div className="flex flex-col gap-0.5">
-              {items.map(({ label, href, icon: Icon, exact }) => {
-                const full = `${base}${href}`;
-                const active = exact
-                  ? pathname === full
-                  : pathname === full ||
-                    pathname.startsWith(`${full}/`) ||
-                    (href === '/segments' && pathname.startsWith(`${base}/predictive`)) ||
-                    (href === '/settings' && pathname.startsWith(`${base}/integrations`));
+    <nav aria-label="Módulos y Submódulos" className="flex flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
+      {/* Módulo Principal 1: CRM (activo y desplegable) */}
+      <div className="flex flex-col">
+        <button
+          type="button"
+          onClick={() => setCrmExpanded((prev) => !prev)}
+          className="group flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white/15 text-white shadow-xs transition-all"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Briefcase className="h-4.5 w-4.5 shrink-0 transition-transform group-hover:scale-105" />
+            <span className="truncate">CRM</span>
+          </div>
+          <ChevronDown
+            className={cn(
+              'h-4 w-4 shrink-0 transition-transform duration-200 text-white/70',
+              crmExpanded ? 'rotate-0' : '-rotate-90',
+            )}
+          />
+        </button>
+
+        {crmExpanded && (
+          <div
+            className="ml-4 mt-1 pl-3 border-l-2 flex flex-col gap-2.5 max-h-[52vh] overflow-y-auto pr-1"
+            style={{ borderColor: `color-mix(in srgb, ${secondaryColor} 50%, transparent)` }}
+          >
+            {groups.map((grp) => {
+              const items = visibleLinks.filter((l) => l.group === grp);
+              if (items.length === 0) return null;
+              return (
+                <div key={grp} className="space-y-0.5">
+                  <p className="px-2.5 pt-1 text-[9.5px] font-bold uppercase tracking-[0.15em] text-white/45">
+                    {GROUP_TITLES[grp]}
+                  </p>
+                  <div className="flex flex-col gap-0.5">
+                    {items.map(({ label, href, icon: Icon, exact }) => {
+                      const full = `${base}${href}`;
+                      const active = exact
+                        ? pathname === full
+                        : pathname === full ||
+                          pathname.startsWith(`${full}/`) ||
+                          (href === '/segments' && pathname.startsWith(`${base}/predictive`)) ||
+                          (href === '/settings' && pathname.startsWith(`${base}/integrations`));
+                      return (
+                        <Link
+                          key={href}
+                          href={full}
+                          onMouseEnter={() => router.prefetch(full)}
+                          onClick={onNavigate}
+                          aria-current={active ? 'page' : undefined}
+                          className={cn(
+                            'flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all',
+                            active ? 'text-white shadow-xs font-bold' : 'hover:text-white hover:bg-white/10',
+                          )}
+                          style={active ? { backgroundColor: secondaryColor } : { color: accentColor }}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Módulo Principal 2: Punto de Venta (desplegable, solo si activo y con acceso) */}
+      {canAccessPos && (
+        <div className="flex flex-col mt-1">
+          <button
+            type="button"
+            onClick={() => setPosExpanded((prev) => !prev)}
+            className="group flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Store className="h-4.5 w-4.5 shrink-0 transition-transform group-hover:scale-105" />
+              <span className="truncate">Punto de Venta</span>
+            </div>
+            <ChevronDown
+              className={cn(
+                'h-4 w-4 shrink-0 transition-transform duration-200 text-white/70',
+                posExpanded ? 'rotate-0' : '-rotate-90',
+              )}
+            />
+          </button>
+
+          {posExpanded && (
+            <div
+              className="ml-4 mt-1 pl-3 border-l-2 flex flex-col gap-1"
+              style={{ borderColor: `color-mix(in srgb, ${secondaryColor} 50%, transparent)` }}
+            >
+              {POS_SUBMODULES.map((item, idx) => {
+                const Icon = item.icon;
                 return (
                   <Link
-                    key={href}
-                    href={full}
-                    onMouseEnter={() => router.prefetch(full)}
+                    key={`${item.label}-${idx}`}
+                    href={`/t/${slug}${item.href}`}
                     onClick={onNavigate}
-                    aria-current={active ? 'page' : undefined}
-                    className={cn(
-                      'flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
-                      active ? 'text-white shadow-xs font-semibold' : 'hover:text-white hover:bg-white/10',
-                    )}
-                    style={active ? { backgroundColor: secondaryColor } : { color: accentColor }}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white/75 hover:bg-white/10 hover:text-white transition-all"
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{label}</span>
+                    <span className="truncate">{item.label}</span>
                   </Link>
                 );
               })}
             </div>
-          </div>
-        );
-      })}
-
-      {(canAccessPos || canAccessWarehouse || canManageModules) && (
-        <div className="space-y-1 border-t border-white/10 pt-3">
-          <p className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/45">
-            Otros módulos
-          </p>
-          {canAccessPos && (
-            <Link
-              href={`/t/${slug}/pos`}
-              onClick={onNavigate}
-              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-white/80 hover:bg-white/10 hover:text-white transition-all"
-            >
-              <Store className="h-4 w-4 shrink-0" />
-              <span className="truncate">Punto de Venta</span>
-            </Link>
-          )}
-          {canAccessWarehouse && (
-            <Link
-              href={`/t/${slug}/warehouse`}
-              onClick={onNavigate}
-              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-white/80 hover:bg-white/10 hover:text-white transition-all"
-            >
-              <Warehouse className="h-4 w-4 shrink-0" />
-              <span className="truncate">Almacén</span>
-            </Link>
-          )}
-          {canManageModules && (
-            <Link
-              href={`/t/${slug}/settings`}
-              onClick={onNavigate}
-              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-white/80 hover:bg-white/10 hover:text-white transition-all"
-            >
-              <Settings className="h-4 w-4 shrink-0" />
-              <span className="truncate">Módulos y empresa</span>
-            </Link>
           )}
         </div>
+      )}
+
+      {/* Módulo Principal 3: Warehouse (desplegable, solo si activo y con acceso) */}
+      {canAccessWarehouse && (
+        <div className="flex flex-col mt-1">
+          <button
+            type="button"
+            onClick={() => setWhExpanded((prev) => !prev)}
+            className="group flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Warehouse className="h-4.5 w-4.5 shrink-0 transition-transform group-hover:scale-105" />
+              <span className="truncate">Warehouse</span>
+            </div>
+            <ChevronDown
+              className={cn(
+                'h-4 w-4 shrink-0 transition-transform duration-200 text-white/70',
+                whExpanded ? 'rotate-0' : '-rotate-90',
+              )}
+            />
+          </button>
+
+          {whExpanded && (
+            <div
+              className="ml-4 mt-1 pl-3 border-l-2 flex flex-col gap-1 max-h-[360px] overflow-y-auto pr-1"
+              style={{ borderColor: `color-mix(in srgb, ${secondaryColor} 50%, transparent)` }}
+            >
+              {WAREHOUSE_SUBMODULES.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href || 'wh-home'}
+                    href={`/t/${slug}/warehouse${item.href}`}
+                    onClick={onNavigate}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white/75 hover:bg-white/10 hover:text-white transition-all"
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {canManageModules && (
+        <Link
+          href={`/t/${slug}/settings`}
+          onClick={onNavigate}
+          className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
+        >
+          <Settings className="h-4.5 w-4.5 shrink-0" />
+          <span className="truncate">Módulos y Ajustes</span>
+        </Link>
       )}
     </nav>
   );
@@ -310,13 +444,13 @@ export function CrmModuleSidebar({
   return (
     <>
       <aside
-        className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col justify-between border-r border-white/10 p-4 text-white shadow-xl md:flex print:hidden z-20"
+        className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between border-r border-white/10 p-4 text-white shadow-xl md:flex print:hidden z-20"
         style={{
           backgroundColor: primaryBg,
           borderColor: `color-mix(in srgb, ${secondaryColor} 25%, transparent)`,
         }}
       >
-        <div className="flex flex-1 flex-col gap-4 overflow-hidden">
+        <div className="flex flex-1 flex-col gap-5 overflow-hidden">
           <Brand tenantName={tenantName} userRole={userRole} branding={branding} />
           <NavContent
             base={base}
@@ -378,7 +512,7 @@ export function CrmModuleSidebar({
             className="absolute inset-y-0 left-0 flex w-64 flex-col justify-between p-4 text-white shadow-xl"
             style={{ backgroundColor: primaryBg }}
           >
-            <div className="flex flex-1 flex-col gap-4 overflow-hidden">
+            <div className="flex flex-1 flex-col gap-5 overflow-hidden">
               <div className="flex items-center justify-between">
                 <Brand tenantName={tenantName} userRole={userRole} branding={branding} />
                 <button

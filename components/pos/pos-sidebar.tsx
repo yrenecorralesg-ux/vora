@@ -28,6 +28,12 @@ import {
   Briefcase,
   TrendingUp,
   ListTodo,
+  Megaphone,
+  MessageSquare,
+  PieChart,
+  RefreshCw,
+  ShoppingCart,
+  Sliders,
 } from 'lucide-react';
 import { usePos } from './pos-context';
 import { cn } from '@/lib/utils';
@@ -397,10 +403,17 @@ export function PosSidebar() {
                   {[
                     { label: 'Resumen', href: '', icon: LayoutDashboard },
                     { label: 'Clientes', href: '/customers', icon: Users },
-                    { label: 'Pedidos', href: '/orders', icon: Receipt },
+                    { label: 'Pedidos', href: '/orders', icon: ShoppingCart },
                     { label: 'Ventas', href: '/sales', icon: TrendingUp },
                     { label: 'Seguimiento', href: '/tasks', icon: ListTodo },
-                    { label: 'Configuración', href: '/settings', icon: Settings },
+                    { label: 'Captura en feria', href: '/capture', icon: Store },
+                    { label: 'Pedidos automáticos', href: '/auto-orders', icon: RefreshCw },
+                    { label: 'Segmentos', href: '/segments', icon: PieChart },
+                    { label: 'Conversaciones', href: '/conversations', icon: MessageSquare },
+                    { label: 'Campañas', href: '/campaigns', icon: Megaphone },
+                    { label: 'Reportes', href: '/reports', icon: BarChart2 },
+                    { label: 'Productos', href: '/products', icon: Package },
+                    { label: 'Configuración', href: '/settings', icon: Sliders },
                   ].map((item) => {
                     const Icon = item.icon;
                     return (

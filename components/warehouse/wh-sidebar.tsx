@@ -8,6 +8,7 @@ import {
   ArrowLeftRight,
   ArrowUpFromLine,
   BarChart2,
+  BarChart3,
   Boxes,
   Briefcase,
   ChevronDown,
@@ -16,14 +17,21 @@ import {
   History,
   LayoutDashboard,
   Layers,
+  ListTodo,
   LogOut,
+  Megaphone,
   Menu,
+  MessageSquare,
   Package,
+  PieChart,
   Receipt,
+  RefreshCw,
   ScanBarcode,
   Settings,
   ShoppingCart,
+  Sliders,
   Store,
+  TrendingUp,
   Undo2,
   UserCheck,
   Users,
@@ -57,6 +65,22 @@ const WAREHOUSE_LINKS: NavLink[] = [
   { label: 'Reportes', href: '/reports', icon: BarChart2 },
   { label: 'Integración POS', href: '/pos', icon: ShoppingCart },
   { label: 'Configuración', href: '/settings', icon: Settings },
+];
+
+const CRM_SUBMODULES = [
+  { label: 'Resumen', href: '', icon: LayoutDashboard },
+  { label: 'Clientes', href: '/customers', icon: Users },
+  { label: 'Pedidos', href: '/orders', icon: ShoppingCart },
+  { label: 'Ventas', href: '/sales', icon: TrendingUp },
+  { label: 'Seguimiento', href: '/tasks', icon: ListTodo },
+  { label: 'Captura en feria', href: '/capture', icon: Store },
+  { label: 'Pedidos automáticos', href: '/auto-orders', icon: RefreshCw },
+  { label: 'Segmentos', href: '/segments', icon: PieChart },
+  { label: 'Conversaciones', href: '/conversations', icon: MessageSquare },
+  { label: 'Campañas', href: '/campaigns', icon: Megaphone },
+  { label: 'Reportes', href: '/reports', icon: BarChart3 },
+  { label: 'Productos', href: '/products', icon: Package },
+  { label: 'Configuración', href: '/settings', icon: Sliders },
 ];
 
 const POS_SUBMODULES = [
@@ -129,6 +153,7 @@ function NavContent({
 }) {
   const [whExpanded, setWhExpanded] = useState(true);
   const [posExpanded, setPosExpanded] = useState(false);
+  const [crmExpanded, setCrmExpanded] = useState(false);
 
   const secondaryColor = branding?.secondaryColor || '#1E6B4E';
   const accentColor = branding?.accentColor || '#A9BEA5';
@@ -240,16 +265,48 @@ function NavContent({
         </div>
       )}
 
-      {/* Módulo Principal: VORA CRM (solo si está activo y es admin completo) */}
+      {/* Módulo Principal: VORA CRM (desplegable, solo si está activo y es admin completo) */}
       {canAccessCrm && (
-        <Link
-          href={`/t/${slug}/crm`}
-          onClick={onNavigate}
-          className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
-        >
-          <Briefcase className="h-4.5 w-4.5 shrink-0" />
-          <span className="truncate">CRM</span>
-        </Link>
+        <div className="flex flex-col mt-1">
+          <button
+            type="button"
+            onClick={() => setCrmExpanded((prev) => !prev)}
+            className="group flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white transition-all"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Briefcase className="h-4.5 w-4.5 shrink-0 transition-transform group-hover:scale-105" />
+              <span className="truncate">CRM</span>
+            </div>
+            <ChevronDown
+              className={cn(
+                'h-4 w-4 shrink-0 transition-transform duration-200 text-white/70',
+                crmExpanded ? 'rotate-0' : '-rotate-90',
+              )}
+            />
+          </button>
+
+          {crmExpanded && (
+            <div
+              className="ml-4 mt-1 pl-3 border-l-2 flex flex-col gap-1 max-h-[340px] overflow-y-auto pr-1"
+              style={{ borderColor: `color-mix(in srgb, ${secondaryColor} 50%, transparent)` }}
+            >
+              {CRM_SUBMODULES.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href || 'crm-home'}
+                    href={`/t/${slug}/crm${item.href}`}
+                    onClick={onNavigate}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white/75 hover:bg-white/10 hover:text-white transition-all"
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
     </nav>
   );
