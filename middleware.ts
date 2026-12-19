@@ -2,6 +2,9 @@ import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { VORA_DOMAIN, validTenantSlug } from '@/lib/core-config';
 import { getTenantCookieName, verifyTenantSessionTokenEdge } from '@/lib/tenant-session-edge';
+
+const AUTH_TIMEOUT_MS = 4000;
+
 export async function middleware(request: NextRequest) {
   const hostname = request.nextUrl.hostname.toLowerCase(),
     suffix = `.${VORA_DOMAIN}`;
@@ -63,33 +66,6 @@ export async function middleware(request: NextRequest) {
       })
       : NextResponse.next({ request: { headers: requestHeaders } });
   let response = makeResponse();
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        get(name: string) {
-          return request.cookies.get(name)?.value;
-        },
-        set(name: string, value: string, options: Record<string, unknown>) {
-          request.cookies.set({ name, value });
-          const previous = response.cookies.getAll();
-          requestHeaders.set('cookie', request.cookies.toString());
-          response = makeResponse();
-          for (const cookie of previous) response.cookies.set(cookie);
-          response.cookies.set({ name, value, ...(options as object) });
-        },
-        remove(name: string, options: Record<string, unknown>) {
-          request.cookies.set({ name, value: '' });
-          const previous = response.cookies.getAll();
-          requestHeaders.set('cookie', request.cookies.toString());
-          response = makeResponse();
-          for (const cookie of previous) response.cookies.set(cookie);
-          response.cookies.set({ name, value: '', ...(options as object) });
-        },
-      },
-    },
-  );
   if (
     pathname.startsWith('/admin') ||
     pathname.startsWith('/t/') ||
@@ -106,9 +82,80 @@ export async function middleware(request: NextRequest) {
       }
     }
 
-    const user = hasTenantSession
-      ? null
-      : (await supabase.auth.getUser()).data.user;
+    let user = null;
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+    if (!hasTenantSession && supabaseUrl && supabaseAnonKey) {
+      const controller = new AbortController();
+      let timedOut = false;
+
+      const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+        cookies: {
+          get(name: string) {
+            return request.cookies.get(name)?.value;
+          },
+          set(name: string, value: string, options: Record<string, unknown>) {
+            if (timedOut) return;
+            request.cookies.set({ name, value });
+            const previous = response.cookies.getAll();
+            requestHeaders.set('cookie', request.cookies.toString());
+            response = makeResponse();
+            for (const cookie of previous) response.cookies.set(cookie);
+            response.cookies.set({ name, value, ...(options as object) });
+          },
+          remove(name: string, options: Record<string, unknown>) {
+            if (timedOut) return;
+            request.cookies.set({ name, value: '' });
+            const previous = response.cookies.getAll();
+            requestHeaders.set('cookie', request.cookies.toString());
+            response = makeResponse();
+            for (const cookie of previous) response.cookies.set(cookie);
+            response.cookies.set({ name, value: '', ...(options as object) });
+          },
+        },
+        global: {
+          fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+            if (timedOut) {
+              return new Response(JSON.stringify({ message: 'Auth timeout' }), {
+                status: 400,
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            try {
+              return await fetch(input, { ...init, signal: controller.signal });
+            } catch (err) {
+              if (timedOut) {
+                return new Response(JSON.stringify({ message: 'Auth timeout' }), {
+                  status: 400,
+                  headers: { 'content-type': 'application/json' },
+                });
+              }
+              throw err;
+            }
+          },
+        },
+      });
+
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        user = await Promise.race([
+          supabase.auth
+            .getUser()
+            .then(({ data }) => data.user)
+            .catch(() => null),
+          new Promise<null>((resolve) => {
+            timeoutId = setTimeout(() => {
+              timedOut = true;
+              controller.abort();
+              resolve(null);
+            }, AUTH_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
+    }
 
     if (!user && pathname.startsWith('/admin')) {
       const login = request.nextUrl.clone();
