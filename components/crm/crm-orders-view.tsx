@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
 import { CrmDateFilterBar } from '@/components/crm/crm-date-filter-bar';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import {
   CrmProductPicker,
   type PickableCatalogProduct,
@@ -25,6 +26,7 @@ import {
 } from '@/components/crm/crm-product-picker';
 import { filterItemsByDate, type DatePeriodKey } from '@/lib/crm/date-filters';
 import { CRM_ORDER_STATUSES, CRM_PAYMENT_METHODS, formatCrmMoney } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { getAvailableSaleOrigins, resolveOriginLabel } from '@/lib/crm/sale-origins';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -126,7 +128,7 @@ export function CrmOrdersView({ slug }: { slug: string }) {
     }
   }, [searchParams, customers]);
 
-  const { filtered: ordersInPeriod } = useMemo(
+  const { filtered: ordersInPeriod, range } = useMemo(
     () => filterItemsByDate(orders, (o) => o.created_at, period, customStart, customEnd),
     [orders, period, customStart, customEnd],
   );
@@ -230,6 +232,129 @@ export function CrmOrdersView({ slug }: { slug: string }) {
     }
   }
 
+  async function handleExportListPdf() {
+    const statusLabel = (st: string) =>
+      CRM_ORDER_STATUSES.find((s) => s.key === st)?.label ?? st;
+    const totalAmount = visibleOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+
+    await exportCrmPdf({
+      filename: `historial-pedidos-${slug}-${range.key}`,
+      title: 'Historial de Pedidos y Despachos',
+      subtitle: 'Resumen operativo de pedidos, estados, guías de envío y montos',
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Período', value: range.label },
+        ...(statusFilter ? [{ label: 'Estado', value: statusLabel(statusFilter) }] : []),
+        ...(channelFilter
+          ? [{ label: 'Origen', value: resolveOriginLabel(channelFilter, customOrigins) }]
+          : []),
+        ...(search.trim() ? [{ label: 'Búsqueda', value: search.trim() }] : []),
+      ],
+      kpis: [
+        { label: 'Pedidos en reporte', value: String(visibleOrders.length) },
+        {
+          label: 'Monto total',
+          value: formatCrmMoney(totalAmount, currencyCode, currencyLocale),
+        },
+        {
+          label: 'Pendientes / En prep.',
+          value: `${visibleOrders.filter((o) => o.status === 'pendiente').length} / ${visibleOrders.filter((o) => o.status === 'procesando').length}`,
+        },
+        {
+          label: 'Enviados / Entregados',
+          value: `${visibleOrders.filter((o) => o.status === 'enviado').length} / ${visibleOrders.filter((o) => o.status === 'entregado').length}`,
+        },
+      ],
+      sections: [
+        {
+          title: `Detalle de pedidos (${visibleOrders.length})`,
+          columns: [
+            'N° Pedido',
+            'Fecha',
+            'Cliente',
+            'Origen',
+            'Productos',
+            'Pago',
+            'Estado',
+            'Guía',
+            'Total',
+          ],
+          columnAlign: { 4: 'center', 8: 'right' },
+          rows: visibleOrders.map((o) => [
+            o.order_number,
+            (o.created_at || '').slice(0, 10),
+            o.customer?.name ?? 'Cliente directo',
+            resolveOriginLabel(o.channel, customOrigins),
+            o.items?.length || 0,
+            o.payment_method || '-',
+            statusLabel(o.status),
+            o.tracking_code || '-',
+            formatCrmMoney(o.total_amount, currencyCode, currencyLocale),
+          ]),
+          emptyText: 'No hay pedidos para los filtros seleccionados.',
+        },
+      ],
+    });
+  }
+
+  async function handleExportOrderPdf(order: OrderRow) {
+    const statusLabel =
+      CRM_ORDER_STATUSES.find((s) => s.key === order.status)?.label ?? order.status;
+
+    await exportCrmPdf({
+      filename: `pedido-${order.order_number}-${slug}`,
+      title: `Pedido ${order.order_number}`,
+      subtitle: `Comprobante de pedido CRM · ${order.customer?.name ?? 'Cliente directo'}`,
+      slug,
+      orientation: 'portrait',
+      metadata: [
+        { label: 'Fecha', value: (order.created_at || '').slice(0, 10) },
+        { label: 'Estado', value: statusLabel },
+        { label: 'Origen', value: resolveOriginLabel(order.channel, customOrigins) },
+        { label: 'Pago', value: order.payment_method || 'No especificado' },
+        ...(order.tracking_code ? [{ label: 'Guía', value: order.tracking_code }] : []),
+        ...(order.advisor_name ? [{ label: 'Asesor', value: order.advisor_name }] : []),
+      ],
+      kpis: [
+        {
+          label: 'Cliente',
+          value: order.customer?.name ?? 'Cliente directo',
+          hint: order.customer?.phone || order.customer?.email || undefined,
+        },
+        {
+          label: 'Ítems',
+          value: String(order.items?.length ?? 0),
+        },
+        {
+          label: 'Total del pedido',
+          value: formatCrmMoney(order.total_amount, currencyCode, currencyLocale),
+        },
+      ],
+      sections: [
+        {
+          title: 'Detalle de productos',
+          columns: ['SKU', 'Producto', 'Cant.', 'Precio Unit.', 'Subtotal'],
+          columnAlign: { 2: 'right', 3: 'right', 4: 'right' },
+          rows: (order.items ?? []).map((it) => [
+            it.sku || '-',
+            it.name,
+            it.quantity,
+            formatCrmMoney(it.unit_price, currencyCode, currencyLocale),
+            formatCrmMoney(it.total ?? it.quantity * it.unit_price, currencyCode, currencyLocale),
+          ]),
+          emptyText: 'Pedido registrado sin desglose de productos.',
+        },
+      ],
+      notes: [
+        order.shipping_address ? `Dirección de entrega: ${order.shipping_address}` : null,
+        order.notes ? `Notas: ${order.notes}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -239,14 +364,20 @@ export function CrmOrdersView({ slug }: { slug: string }) {
         icon={<ShoppingCart className="h-5 w-5" />}
         onRefreshDone={() => void load()}
         actions={
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setShowCreate(true)}
-            className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
-          >
-            <Plus className="h-3.5 w-3.5" /> Nuevo pedido
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportListPdf}
+              disabled={visibleOrders.length === 0}
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowCreate(true)}
+              className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> Nuevo pedido
+            </Button>
+          </div>
         }
       />
 
@@ -695,13 +826,21 @@ export function CrmOrdersView({ slug }: { slug: string }) {
                   {resolveOriginLabel(selectedOrder.channel, customOrigins)}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedOrder(null)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <CrmPdfExportButton
+                  onExport={() => handleExportOrderPdf(selectedOrder)}
+                  label="PDF"
+                  size="compact"
+                  title="Descargar comprobante del pedido en PDF"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div className="mt-4 space-y-4 text-xs">

@@ -14,7 +14,9 @@ import {
 import type { CustomerSegmentRecord } from '@/lib/crm/segments';
 import type { RepurchasePrediction } from '@/lib/crm/predictive';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import { formatCrmMoney } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { resolveOriginLabel } from '@/lib/crm/sale-origins';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -76,6 +78,117 @@ export function CrmSegmentsView({ slug }: { slug: string }) {
     void load();
   }, [load]);
 
+  async function handleExportPdf() {
+    if (tab === 'recompra') {
+      await exportCrmPdf({
+        filename: `reporte-recompra-${slug}`,
+        title: 'Reporte de Oportunidades de Recompra',
+        subtitle: 'Proyección de ciclos de reposición basada en historial de compras',
+        slug,
+        orientation: 'landscape',
+        metadata: [{ label: 'Clientes proyectados', value: String(predictions.length) }],
+        kpis: [
+          { label: 'Total oportunidades', value: String(predictions.length) },
+          {
+            label: 'Prioridad alta',
+            value: String(predictions.filter((p) => p.urgency === 'alta').length),
+          },
+          {
+            label: 'Prioridad media',
+            value: String(predictions.filter((p) => p.urgency === 'media').length),
+          },
+        ],
+        sections: [
+          {
+            title: `Próximas recompras (${predictions.length})`,
+            columns: [
+              'Cliente',
+              'Teléfono',
+              'Producto habitual',
+              'Última compra',
+              'Ciclo habitual',
+              'Reposición estimada',
+              'Prioridad',
+            ],
+            rows: predictions.map((p) => [
+              p.name,
+              p.phone || '-',
+              p.favorite_product || 'Catálogo',
+              p.last_purchase_date || '-',
+              `Cada ${p.avg_cycle_days} días`,
+              `${p.predicted_next_date} (${
+                p.days_until_due <= 0
+                  ? `hace ${Math.abs(p.days_until_due)}d`
+                  : `en ${p.days_until_due}d`
+              })`,
+              p.urgency === 'alta'
+                ? 'Contactar hoy'
+                : p.urgency === 'media'
+                  ? 'Próximo'
+                  : 'Planificado',
+            ]),
+            emptyText: 'Aún no hay suficiente historial para proyectar ciclos de reposición.',
+          },
+        ],
+      });
+      return;
+    }
+
+    await exportCrmPdf({
+      filename: `reporte-segmentos-${slug}${segment ? `-${segment}` : ''}`,
+      title: 'Reporte de Segmentación de Clientes',
+      subtitle: 'Clasificación RFM, detección de inactividad y valor acumulado de cartera',
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Grupo', value: segment ? SEGMENT_META[segment]?.label ?? segment : 'Todos los grupos' },
+        ...(inactivity ? [{ label: 'Inactividad', value: inactivity }] : []),
+        ...(q.trim() ? [{ label: 'Búsqueda', value: q.trim() }] : []),
+      ],
+      kpis: [
+        {
+          label: 'Clientes en grupo',
+          value: String(summary.total),
+          hint: `Acumulado: ${formatCrmMoney(summary.total_value)}`,
+        },
+        { label: 'Clientes VIP', value: String(summary.vip) },
+        { label: 'Sin comprar (+45d)', value: String(summary.en_riesgo) },
+        { label: 'Listos para recompra', value: String(summary.repurchase_opportunities) },
+      ],
+      sections: [
+        {
+          title: `Cartera segmentada (${rows.length})`,
+          columns: [
+            'Cliente',
+            'Teléfono',
+            'Grupo',
+            'Origen',
+            'Producto habitual',
+            'Última compra',
+            'Compras',
+            'Total comprado',
+          ],
+          columnAlign: { 6: 'right', 7: 'right' },
+          rows: rows.map((r) => [
+            r.name,
+            r.phone || '-',
+            SEGMENT_META[r.rfm_segment]?.label ?? r.rfm_segment,
+            resolveOriginLabel(r.origin),
+            r.favorite_product || '-',
+            r.days_since_last_purchase === null
+              ? 'Sin compras'
+              : r.days_since_last_purchase === 0
+                ? 'Hoy'
+                : `Hace ${r.days_since_last_purchase} días`,
+            r.purchases_count,
+            formatCrmMoney(r.total_spent),
+          ]),
+          emptyText: 'No se encontraron clientes con estos filtros.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -85,13 +198,19 @@ export function CrmSegmentsView({ slug }: { slug: string }) {
         icon={<PieChart className="h-5 w-5" />}
         onRefreshDone={() => void load()}
         actions={
-          <Link
-            href={`/t/${slug}/crm/campaigns${segment ? `?segment=${encodeURIComponent(segment)}` : ''}`}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] px-3.5 text-xs font-semibold text-white hover:opacity-95"
-          >
-            <Megaphone className="h-3.5 w-3.5" />
-            Crear campaña con este grupo
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportPdf}
+              disabled={tab === 'recompra' ? predictions.length === 0 : rows.length === 0}
+            />
+            <Link
+              href={`/t/${slug}/crm/campaigns${segment ? `?segment=${encodeURIComponent(segment)}` : ''}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] px-3.5 text-xs font-semibold text-white hover:opacity-95"
+            >
+              <Megaphone className="h-3.5 w-3.5" />
+              Crear campaña con este grupo
+            </Link>
+          </div>
         }
       />
 

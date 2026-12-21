@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle2, Loader2, Megaphone, Plus, Send, X } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -108,6 +110,48 @@ export function CrmCampaignsView({ slug }: { slug: string }) {
     }
   }
 
+  async function handleExportPdf() {
+    const sentTotal = campaigns.reduce((sum, c) => sum + Number(c.sent_count ?? 0), 0);
+    const targetTotal = campaigns.reduce((sum, c) => sum + Number(c.target_count ?? 0), 0);
+
+    await exportCrmPdf({
+      filename: `historial-campanas-${slug}`,
+      title: 'Historial de Campañas Comerciales',
+      subtitle: 'Registro de envíos masivos y difusiones por WhatsApp y correo electrónico',
+      slug,
+      orientation: 'landscape',
+      metadata: [{ label: 'Campañas registradas', value: String(campaigns.length) }],
+      kpis: [
+        { label: 'Total campañas', value: String(campaigns.length) },
+        {
+          label: 'Enviadas',
+          value: String(campaigns.filter((c) => c.status === 'sent').length),
+        },
+        { label: 'Mensajes enviados', value: `${sentTotal} / ${targetTotal}` },
+      ],
+      sections: [
+        {
+          title: `Listado de campañas (${campaigns.length})`,
+          columns: ['Fecha', 'Campaña', 'Canal', 'Grupo objetivo', 'Estado', 'Enviados', 'Plantilla'],
+          columnAlign: { 5: 'center' },
+          rows: campaigns.map((c) => {
+            const segKey = (c.segment_filter?.segment as string) || 'all';
+            return [
+              String(c.created_at ?? '').slice(0, 10) || '-',
+              c.name || '-',
+              c.channel === 'whatsapp' ? 'WhatsApp' : 'Correo',
+              SEGMENT_LABELS[segKey] ?? segKey,
+              STATUS_LABELS[c.status] ?? c.status ?? '-',
+              `${c.sent_count ?? 0}/${c.target_count ?? 0}`,
+              String(c.message_template ?? '').slice(0, 120),
+            ];
+          }),
+          emptyText: 'Sin campañas creadas aún.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -117,14 +161,20 @@ export function CrmCampaignsView({ slug }: { slug: string }) {
         icon={<Megaphone className="h-5 w-5" />}
         onRefreshDone={() => void load()}
         actions={
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setShowCreate(true)}
-            className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
-          >
-            <Plus className="h-3.5 w-3.5" /> Nueva campaña
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportPdf}
+              disabled={campaigns.length === 0}
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowCreate(true)}
+              className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> Nueva campaña
+            </Button>
+          </div>
         }
       />
 

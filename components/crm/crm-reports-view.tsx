@@ -4,8 +4,10 @@ import React, { useMemo, useState } from 'react';
 import { BarChart3, Download, Package, TrendingUp, Users } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
 import { CrmDateFilterBar } from '@/components/crm/crm-date-filter-bar';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import { filterItemsByDate, type DatePeriodKey } from '@/lib/crm/date-filters';
-import { formatCrmMoney } from '@/lib/crm/catalog';
+import { CRM_DEAL_STAGES, formatCrmMoney } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import {
   getOriginColor,
   normalizeOriginKey,
@@ -153,6 +155,84 @@ export function CrmReportsView({
     URL.revokeObjectURL(url);
   }
 
+  async function handleExportPdf() {
+    const stageLabels: Record<typeof stageFilter, string> = {
+      won: 'Ventas concretadas',
+      open: 'En curso / negociación',
+      lost: 'Canceladas',
+      all: 'Todas las etapas',
+    };
+    const stageName = (st: string) =>
+      CRM_DEAL_STAGES.find((s) => s.key === st)?.label ?? st;
+
+    await exportCrmPdf({
+      filename: `reporte-crm-${slug}-${range.key}`,
+      title: 'Reporte Comercial CRM',
+      subtitle: 'Análisis comparativo por canal de venta, rendimiento de productos y detalle de operaciones',
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Período', value: range.label },
+        { label: 'Filtro de etapa', value: stageLabels[stageFilter] },
+        { label: 'Operaciones', value: String(scopedDeals.length) },
+      ],
+      kpis: [
+        {
+          label: `Ingresos (${range.shortLabel})`,
+          value: formatCrmMoney(totalRevenue, currencyCode, currencyLocale),
+        },
+        { label: 'Operaciones', value: String(scopedDeals.length) },
+        {
+          label: 'Ticket promedio',
+          value: formatCrmMoney(avgTicket, currencyCode, currencyLocale),
+        },
+        { label: 'Clientes con compra', value: String(uniqueClients) },
+      ],
+      sections: [
+        {
+          title: 'Desglose por Origen y Canal',
+          columns: ['Origen / Canal', 'Operaciones', 'Ticket Promedio', 'Total', 'Participación'],
+          columnAlign: { 1: 'right', 2: 'right', 3: 'right', 4: 'right' },
+          rows: channelBreakdown.map((c) => [
+            c.label,
+            c.count,
+            formatCrmMoney(c.avg, currencyCode, currencyLocale),
+            formatCrmMoney(c.total, currencyCode, currencyLocale),
+            `${c.pct}%`,
+          ]),
+          emptyText: 'Sin operaciones en el rango y filtro seleccionados.',
+        },
+        {
+          title: 'Productos más vendidos',
+          columns: ['#', 'Producto', 'Unidades', 'Ingresos'],
+          columnAlign: { 0: 'center', 2: 'right', 3: 'right' },
+          rows: topProducts.map((p, idx) => [
+            idx + 1,
+            p.name,
+            p.qty,
+            formatCrmMoney(p.revenue, currencyCode, currencyLocale),
+          ]),
+          emptyText: 'Sin productos vendidos registrados en el período.',
+        },
+        {
+          title: `Detalle de operaciones (${scopedDeals.length})`,
+          columns: ['Fecha', 'Operación / Título', 'Cliente', 'Origen', 'Asesor', 'Etapa', 'Monto'],
+          columnAlign: { 6: 'right' },
+          rows: scopedDeals.map((d) => [
+            (d.closed_at || d.created_at || '').slice(0, 10),
+            d.title,
+            d.client_name,
+            resolveOriginLabel(d.channel, customOrigins, d.origin_label),
+            d.advisor_name || 'Sin asignar',
+            stageName(d.stage),
+            formatCrmMoney(Number(d.value || 0), currencyCode, currencyLocale),
+          ]),
+          emptyText: 'Sin operaciones para exportar en este período.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -161,15 +241,22 @@ export function CrmReportsView({
         subtitle="Análisis comparativo por canal de venta, rendimiento de productos y exportación"
         icon={<BarChart3 className="h-5 w-5" />}
         actions={
-          <Button
-            type="button"
-            size="sm"
-            onClick={exportCsv}
-            disabled={scopedDeals.length === 0}
-            className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
-          >
-            <Download className="h-3.5 w-3.5" /> Exportar CSV
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportPdf}
+              disabled={scopedDeals.length === 0 && topProducts.length === 0}
+              variant="outline"
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={exportCsv}
+              disabled={scopedDeals.length === 0}
+              className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+            >
+              <Download className="h-3.5 w-3.5" /> Exportar CSV
+            </Button>
+          </div>
         }
       />
 

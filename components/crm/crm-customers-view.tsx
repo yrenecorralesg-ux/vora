@@ -20,7 +20,9 @@ import {
   X,
 } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
-import { formatCrmMoney } from '@/lib/crm/catalog';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
+import { CRM_DEAL_STAGES, formatCrmMoney } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { getAvailableSaleOrigins, resolveOriginLabel } from '@/lib/crm/sale-origins';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -274,6 +276,164 @@ export function CrmCustomersView({
     }
   }
 
+  async function handleExportCustomersPdf() {
+    const totalSpentAll = visibleCustomers.reduce((s, c) => s + Number(c.total_spent || 0), 0);
+    const totalPurchases = visibleCustomers.reduce((s, c) => s + Number(c.purchases_count || 0), 0);
+    const lifecycleLabels: Record<string, string> = {
+      nuevo: 'Clientes nuevos',
+      regular: 'Clientes regulares',
+      seguimiento: 'Seguimiento sugerido',
+    };
+
+    await exportCrmPdf({
+      filename: `directorio-clientes-${slug}`,
+      title: 'Directorio e Historial de Clientes',
+      subtitle: 'Cartera comercial consolidada con resumen de compras y asesor responsable',
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Clientes listados', value: String(visibleCustomers.length) },
+        ...(lifecycleFilter
+          ? [{ label: 'Estado', value: lifecycleLabels[lifecycleFilter] ?? lifecycleFilter }]
+          : []),
+        ...(originFilter ? [{ label: 'Origen', value: resolveOriginLabel(originFilter) }] : []),
+        ...(q.trim() ? [{ label: 'Búsqueda', value: q.trim() }] : []),
+      ],
+      kpis: [
+        { label: 'Total clientes', value: String(visibleCustomers.length) },
+        { label: 'Facturación acumulada', value: formatCrmMoney(totalSpentAll) },
+        { label: 'Total compras', value: String(totalPurchases) },
+        {
+          label: 'Ticket prom. / cliente',
+          value: formatCrmMoney(
+            visibleCustomers.length > 0 ? totalSpentAll / visibleCustomers.length : 0,
+          ),
+        },
+      ],
+      sections: [
+        {
+          title: `Listado de clientes (${visibleCustomers.length})`,
+          columns: [
+            'Cliente',
+            'Contacto',
+            'Estado',
+            'Origen',
+            'Asesor',
+            'Compras',
+            'Última compra',
+            'Total comprado',
+          ],
+          columnAlign: { 5: 'right', 7: 'right' },
+          rows: visibleCustomers.map((c) => {
+            const life = getCustomerLifecycle(c);
+            return [
+              c.name,
+              [c.phone, c.email].filter(Boolean).join(' / ') || c.document_number || '-',
+              life.label,
+              resolveOriginLabel(c.origin),
+              c.assigned_advisor_name || 'Sin asignar',
+              c.purchases_count,
+              c.last_purchase_date ? c.last_purchase_date.slice(0, 10) : '-',
+              formatCrmMoney(c.total_spent),
+            ];
+          }),
+          emptyText: 'No hay clientes registrados para los filtros seleccionados.',
+        },
+      ],
+    });
+  }
+
+  async function handleExportProfilePdf() {
+    if (!profile) return;
+    const c = profile.customer;
+    const avg = c.purchases_count > 0 ? c.total_spent / c.purchases_count : 0;
+    const stageName = (st: string) =>
+      CRM_DEAL_STAGES.find((s) => s.key === st)?.label ?? st;
+
+    await exportCrmPdf({
+      filename: `historial-cliente-${c.name}-${slug}`,
+      title: `Ficha e Historial: ${c.name}`,
+      subtitle: 'Historial 360° de pedidos, ventas, compras automáticas y seguimientos',
+      slug,
+      orientation: 'portrait',
+      metadata: [
+        { label: 'Teléfono', value: c.phone || 'Sin teléfono' },
+        { label: 'Correo', value: c.email || 'Sin correo' },
+        ...(c.document_number ? [{ label: 'Documento', value: c.document_number }] : []),
+        { label: 'Origen', value: resolveOriginLabel(c.origin) },
+        { label: 'Asesor', value: c.assigned_advisor_name || 'Sin asignar' },
+      ],
+      kpis: [
+        { label: 'Total comprado', value: formatCrmMoney(c.total_spent) },
+        { label: 'Compras realizadas', value: String(c.purchases_count) },
+        { label: 'Ticket promedio', value: formatCrmMoney(avg) },
+        {
+          label: 'Última compra',
+          value: c.last_purchase_date ? c.last_purchase_date.slice(0, 10) : 'Sin compras',
+        },
+      ],
+      sections: [
+        {
+          title: `Historial de Pedidos (${profile.orders.length})`,
+          columns: ['N° Pedido', 'Fecha', 'Origen', 'Estado', 'Total'],
+          columnAlign: { 4: 'right' },
+          rows: profile.orders.map((o: any) => [
+            o.order_number || '-',
+            String(o.created_at ?? '').slice(0, 10),
+            resolveOriginLabel(o.channel),
+            o.status || '-',
+            formatCrmMoney(Number(o.total_amount ?? 0)),
+          ]),
+          emptyText: 'Sin pedidos registrados.',
+        },
+        {
+          title: `Historial de Ventas (${profile.deals.length})`,
+          columns: ['Fecha', 'Operación', 'Origen', 'Etapa', 'Monto'],
+          columnAlign: { 4: 'right' },
+          rows: profile.deals.map((d: any) => [
+            String(d.closed_at ?? d.created_at ?? '').slice(0, 10),
+            d.title || '-',
+            resolveOriginLabel(d.channel),
+            stageName(d.stage),
+            formatCrmMoney(Number(d.value ?? 0)),
+          ]),
+          emptyText: 'Sin ventas registradas.',
+        },
+        {
+          title: `Compras Automáticas (${profile.recurring_orders.length})`,
+          columns: ['Producto', 'Cant.', 'Frecuencia', 'Próxima entrega', 'Estado'],
+          columnAlign: { 1: 'center' },
+          rows: profile.recurring_orders.map((r: any) => [
+            r.product_name || '-',
+            r.quantity ?? 1,
+            `Cada ${r.frequency_days} días`,
+            r.next_execution_date || '-',
+            r.status === 'active' ? 'Activa' : r.status || '-',
+          ]),
+          emptyText: 'Sin compras automáticas activas.',
+        },
+        {
+          title: `Historial de Seguimientos (${profile.tasks.length})`,
+          columns: ['Fecha', 'Seguimiento', 'Tipo', 'Estado'],
+          rows: profile.tasks.map((t: any) => [
+            t.due_date || '-',
+            t.title || '-',
+            t.task_type || '-',
+            t.status === 'completada' ? 'Completada' : 'Pendiente',
+          ]),
+          emptyText: 'Sin seguimientos registrados.',
+        },
+      ],
+      notes: [
+        c.address ? `Dirección: ${c.address}${c.city ? `, ${c.city}` : ''}` : null,
+        c.favorite_product ? `Producto habitual: ${c.favorite_product}` : null,
+        c.notes ? `Notas: ${c.notes}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -284,12 +444,16 @@ export function CrmCustomersView({
         onRefreshDone={() => void loadCustomers()}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportCustomersPdf}
+              disabled={visibleCustomers.length === 0}
+            />
             {canExport && (
               <a
                 href={`/api/t/${slug}/crm/customers/export`}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E4E0D6] bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                <Download className="h-3.5 w-3.5" /> Exportar
+                <Download className="h-3.5 w-3.5" /> CSV
               </a>
             )}
             {canManage && (
@@ -706,13 +870,21 @@ export function CrmCustomersView({
                       </p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setProfile(null)}
-                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <CrmPdfExportButton
+                      onExport={handleExportProfilePdf}
+                      label="Historial PDF"
+                      size="compact"
+                      title="Exportar historial completo del cliente en PDF"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setProfile(null)}
+                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* KPIs del cliente */}

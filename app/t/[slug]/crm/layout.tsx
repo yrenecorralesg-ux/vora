@@ -84,6 +84,7 @@ export default async function CrmLayout({
   return (
     <div
       data-tenant-root
+      data-tenant-name={ctx.tenantName}
       className="flex min-h-screen flex-col bg-[#F6F5F0] md:flex-row"
       style={{
         '--crm-primary': primaryColor,

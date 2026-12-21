@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
 import { CrmDateFilterBar } from '@/components/crm/crm-date-filter-bar';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import {
   CrmProductPicker,
   type PickableCatalogProduct,
@@ -21,6 +22,7 @@ import {
 } from '@/components/crm/crm-product-picker';
 import { filterItemsByDate, type DatePeriodKey } from '@/lib/crm/date-filters';
 import { CRM_DEAL_STAGES, formatCrmMoney } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { getAvailableSaleOrigins, resolveOriginLabel } from '@/lib/crm/sale-origins';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -106,7 +108,7 @@ export function CrmSalesView({
     void load();
   }, [load]);
 
-  const { filtered: dealsInPeriod } = useMemo(
+  const { filtered: dealsInPeriod, range } = useMemo(
     () =>
       filterItemsByDate(
         deals,
@@ -222,6 +224,55 @@ export function CrmSalesView({
   const wonValue = dealsInPeriod
     .filter((d) => d.stage === 'won')
     .reduce((acc, d) => acc + d.value, 0);
+  const wonCount = dealsInPeriod.filter((d) => d.stage === 'won').length;
+  const openCount = dealsInPeriod.filter((d) => !['won', 'lost'].includes(d.stage)).length;
+  const lostCount = dealsInPeriod.filter((d) => d.stage === 'lost').length;
+
+  async function handleExportPdf() {
+    const stageName = (st: string) =>
+      CRM_DEAL_STAGES.find((s) => s.key === st)?.label ?? st;
+
+    await exportCrmPdf({
+      filename: `historial-ventas-${slug}-${range.key}`,
+      title: 'Historial de Ventas CRM',
+      subtitle: 'Registro consolidado de oportunidades y ventas del período',
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Período', value: range.label },
+        { label: 'Total registros', value: String(dealsInPeriod.length) },
+      ],
+      kpis: [
+        { label: 'Total operaciones', value: String(dealsInPeriod.length) },
+        {
+          label: `Concretadas (${wonCount})`,
+          value: formatCrmMoney(wonValue, currencyCode, currencyLocale),
+        },
+        {
+          label: `En negociación (${openCount})`,
+          value: formatCrmMoney(openValue, currencyCode, currencyLocale),
+        },
+        { label: 'Canceladas / Perdidas', value: String(lostCount) },
+      ],
+      sections: [
+        {
+          title: `Listado de ventas (${dealsInPeriod.length})`,
+          columns: ['Fecha', 'Venta / Oportunidad', 'Cliente', 'Origen', 'Asesor', 'Etapa', 'Monto'],
+          columnAlign: { 6: 'right' },
+          rows: dealsInPeriod.map((d) => [
+            (d.closed_at || d.created_at || '').slice(0, 10),
+            d.title,
+            d.client_name,
+            resolveOriginLabel(d.channel, customOrigins, d.origin_label),
+            d.advisor_name || 'Sin asignar',
+            stageName(d.stage),
+            formatCrmMoney(d.value, currencyCode, currencyLocale),
+          ]),
+          emptyText: 'No hay ventas registradas en el período seleccionado.',
+        },
+      ],
+    });
+  }
 
   return (
     <div className="space-y-4">
@@ -232,7 +283,11 @@ export function CrmSalesView({
         icon={<TrendingUp className="h-5 w-5" />}
         onRefreshDone={() => void load()}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportPdf}
+              disabled={dealsInPeriod.length === 0}
+            />
             <div className="inline-flex rounded-xl border border-[#E4E0D6] bg-white p-0.5">
               <button
                 type="button"

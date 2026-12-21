@@ -18,8 +18,10 @@ import {
 } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
 import { CrmDateFilterBar } from '@/components/crm/crm-date-filter-bar';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import { filterItemsByDate, type DatePeriodKey } from '@/lib/crm/date-filters';
-import { formatCrmMoney, formatCrmRole } from '@/lib/crm/catalog';
+import { CRM_DEAL_STAGES, formatCrmMoney, formatCrmRole } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import {
   getAvailableSaleOrigins,
   getOriginColor,
@@ -311,6 +313,82 @@ export function CrmDashboardView({
   const hasAlerts =
     pendingTasksCount > 0 || dueRecurringCount > 0 || recommendedCustomers.length > 0;
 
+  async function handleExportPdf() {
+    const stageName = (st: string) =>
+      CRM_DEAL_STAGES.find((s) => s.key === st)?.label ?? st;
+
+    const sections = [
+      ...(globalView
+        ? [
+            {
+              title: `Rendimiento por Asesor (${range.label})`,
+              columns: ['#', 'Asesor', 'Ventas cerradas', 'Ticket promedio', 'Total concretado'],
+              columnAlign: { 0: 'center', 2: 'right', 3: 'right', 4: 'right' } as Record<
+                number,
+                'left' | 'center' | 'right'
+              >,
+              rows: leaderboard.map((adv, idx) => [
+                idx + 1,
+                adv.name,
+                adv.count,
+                formatCrmMoney(adv.avg, currencyCode, currencyLocale),
+                formatCrmMoney(adv.total, currencyCode, currencyLocale),
+              ]),
+              emptyText: `Sin ventas concretadas asignadas a asesores en ${range.label}.`,
+            },
+          ]
+        : []),
+      {
+        title: `Ventas por Origen y Canal (${range.shortLabel})`,
+        columns: ['Origen / Canal', 'Ventas', 'Total', 'Participación'],
+        columnAlign: { 1: 'right', 2: 'right', 3: 'right' } as Record<
+          number,
+          'left' | 'center' | 'right'
+        >,
+        rows: originBreakdown
+          .filter((r) => r.count > 0 || r.total > 0)
+          .map((row) => [
+            row.label,
+            row.count,
+            formatCrmMoney(row.total, currencyCode, currencyLocale),
+            `${row.pct}%`,
+          ]),
+        emptyText: 'Sin ventas concretadas en el período seleccionado.',
+      },
+      {
+        title: `Actividad comercial del período (${dealsInPeriod.length})`,
+        columns: ['Fecha', 'Operación', 'Cliente', 'Origen', 'Asesor', 'Etapa', 'Monto'],
+        columnAlign: { 6: 'right' } as Record<number, 'left' | 'center' | 'right'>,
+        rows: dealsInPeriod.slice(0, 100).map((d) => [
+          (d.closed_at || d.created_at || '').slice(0, 10),
+          d.title,
+          d.client_name,
+          resolveOriginLabel(d.channel, customOrigins, d.origin_label),
+          d.advisor_name || 'Sin asignar',
+          stageName(d.stage),
+          formatCrmMoney(d.value, currencyCode, currencyLocale),
+        ]),
+        emptyText: `Sin actividad comercial registrada en ${range.label}.`,
+      },
+    ];
+
+    await exportCrmPdf({
+      filename: `resumen-comercial-${slug}-${range.key}`,
+      title: headerTitle,
+      subtitle: headerSubtitle,
+      tenantName,
+      slug,
+      orientation: 'portrait',
+      metadata: [
+        { label: 'Período', value: range.label },
+        { label: 'Rol', value: formatCrmRole(userRole) },
+        { label: 'Ticket promedio', value: formatCrmMoney(globalView ? avgTicket : myAvgTicket, currencyCode, currencyLocale) },
+      ],
+      kpis: kpiCards.map((c) => ({ label: c.title, value: c.value, hint: c.sub })),
+      sections,
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -320,15 +398,18 @@ export function CrmDashboardView({
         subtitle={headerSubtitle}
         roleBadge={formatCrmRole(userRole)}
         actions={
-          canViewOrders ? (
-            <Link
-              href={`${base}/orders?new=1`}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-95"
-            >
-              <ShoppingCart className="h-3.5 w-3.5" />
-              Nuevo pedido
-            </Link>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton onExport={handleExportPdf} />
+            {canViewOrders && (
+              <Link
+                href={`${base}/orders?new=1`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-95"
+              >
+                <ShoppingCart className="h-3.5 w-3.5" />
+                Nuevo pedido
+              </Link>
+            )}
+          </div>
         }
       />
 

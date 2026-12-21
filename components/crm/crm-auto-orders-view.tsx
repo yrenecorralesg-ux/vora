@@ -14,8 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import type { PickableCatalogProduct } from '@/components/crm/crm-product-picker';
 import { formatCrmMoney } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -183,6 +185,67 @@ export function CrmAutoOrdersView({ slug }: { slug: string }) {
     }
   }
 
+  async function handleExportPdf() {
+    const filterLabels: Record<typeof statusFilter, string> = {
+      all: 'Todos',
+      due_today: 'Por despachar hoy',
+      active: 'Activos',
+      paused: 'Pausados',
+    };
+    const totalScheduled = visibleOrders.reduce(
+      (sum, o) => sum + Number(o.unit_price || 0) * Number(o.quantity || 1),
+      0,
+    );
+
+    await exportCrmPdf({
+      filename: `pedidos-automaticos-${slug}-${statusFilter}`,
+      title: 'Reporte de Pedidos Automáticos',
+      subtitle: 'Programación de compras recurrentes y reposiciones periódicas',
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Vista', value: filterLabels[statusFilter] },
+        { label: 'Programaciones', value: String(visibleOrders.length) },
+      ],
+      kpis: [
+        { label: 'Total en vista', value: String(visibleOrders.length) },
+        { label: 'Por despachar hoy', value: String(dueCount) },
+        {
+          label: 'Activos',
+          value: String(orders.filter((o) => o.status === 'active').length),
+        },
+        { label: 'Valor estimado ciclo', value: formatCrmMoney(totalScheduled) },
+      ],
+      sections: [
+        {
+          title: `Programaciones recurrentes (${visibleOrders.length})`,
+          columns: [
+            'Cliente',
+            'Contacto',
+            'Producto',
+            'Cant.',
+            'Monto',
+            'Frecuencia',
+            'Próxima entrega',
+            'Estado',
+          ],
+          columnAlign: { 3: 'center', 4: 'right' },
+          rows: visibleOrders.map((o) => [
+            o.customer_name,
+            o.customer_phone || o.customer_email || '-',
+            o.product_name,
+            o.quantity,
+            formatCrmMoney(o.unit_price * o.quantity),
+            `Cada ${o.frequency_days} días`,
+            o.next_execution_date,
+            STATUS_META[o.status]?.label ?? o.status,
+          ]),
+          emptyText: 'No hay pedidos automáticos en esta vista.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -192,14 +255,20 @@ export function CrmAutoOrdersView({ slug }: { slug: string }) {
         icon={<RefreshCw className="h-5 w-5" />}
         onRefreshDone={() => void load()}
         actions={
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setShowCreate(true)}
-            className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
-          >
-            <Plus className="h-3.5 w-3.5" /> Nueva programación
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportPdf}
+              disabled={visibleOrders.length === 0}
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowCreate(true)}
+              className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> Nueva programación
+            </Button>
+          </div>
         }
       />
 

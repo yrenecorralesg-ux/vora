@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, MessageCircle, Sparkles } from 'lucide-react';
 import type { RepurchasePrediction } from '@/lib/crm/predictive';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { Badge } from '@/components/ui/badge';
 
 export function CrmPredictiveView({ slug }: { slug: string }) {
@@ -23,16 +25,66 @@ export function CrmPredictiveView({ slug }: { slug: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
+  async function handleExportPdf() {
+    await exportCrmPdf({
+      filename: `reporte-predictivo-recompra-${slug}`,
+      title: 'Reporte Predictivo de Recompra',
+      subtitle: 'Estimación de ciclos de reposición basada en historial POS + CRM',
+      slug,
+      orientation: 'landscape',
+      metadata: [{ label: 'Clientes analizados', value: String(predictions.length) }],
+      kpis: [
+        { label: 'Urgencia Alta (vencidos)', value: String(summary.high_urgency) },
+        { label: 'Próximos 10 días', value: String(summary.medium_urgency) },
+        { label: 'Ingreso potencial cola', value: `$${summary.projected_value_usd.toFixed(2)}` },
+      ],
+      sections: [
+        {
+          title: `Cola predictiva de recompra (${predictions.length})`,
+          columns: [
+            'Cliente',
+            'Teléfono',
+            'Última compra',
+            'Producto habitual',
+            'Ciclo est.',
+            'Fecha estimada',
+            'Urgencia',
+          ],
+          rows: predictions.map((p) => [
+            p.name,
+            p.phone || '-',
+            p.last_purchase_date || '-',
+            p.favorite_product || 'Catálogo',
+            `${p.avg_cycle_days} días (${p.confidence})`,
+            `${p.predicted_next_date} (${
+              p.days_until_due <= 0
+                ? `${Math.abs(p.days_until_due)}d atraso`
+                : `en ${p.days_until_due}d`
+            })`,
+            p.urgency.toUpperCase(),
+          ]),
+          emptyText: 'Sin suficientes compras históricas todavía.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-3 rounded-2xl border border-[#E4E0D6] bg-white p-5">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--crm-primary,#144D37)]/10 text-[var(--crm-primary,#144D37)]">
-          <Sparkles className="h-5 w-5" />
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4E0D6] bg-white p-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--crm-primary,#144D37)]/10 text-[var(--crm-primary,#144D37)]">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">Predictivo de Recompra</h1>
+            <p className="text-xs text-slate-500">Estimación de ciclos de reposición basada en historial POS + CRM</p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">Predictivo de Recompra</h1>
-          <p className="text-xs text-slate-500">Estimación de ciclos de reposición basada en historial POS + CRM</p>
-        </div>
+        <CrmPdfExportButton
+          onExport={handleExportPdf}
+          disabled={predictions.length === 0}
+        />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">

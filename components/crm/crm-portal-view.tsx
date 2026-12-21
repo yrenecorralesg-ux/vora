@@ -12,6 +12,8 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { formatCrmMoney, formatCrmStockBadge } from '@/lib/crm/catalog';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -130,6 +132,49 @@ export function CrmPortalView({ slug, tenantName }: { slug: string; tenantName: 
     );
   }
 
+  async function handleExportHistoryPdf() {
+    await exportCrmPdf({
+      filename: `mi-historial-${slug}`,
+      title: `Historial de Compras - ${customer?.name || 'Cliente'}`,
+      subtitle: 'Resumen personal de pedidos realizados y compras automáticas programadas',
+      tenantName,
+      slug,
+      orientation: 'portrait',
+      kpis: [
+        { label: 'Compras realizadas', value: String(customer?.purchases_count ?? orders.length) },
+        { label: 'Total acumulado', value: formatCrmMoney(Number(customer?.total_spent ?? 0)) },
+        { label: 'Compras automáticas', value: String(recurring.length) },
+      ],
+      sections: [
+        {
+          title: `Historial de pedidos (${orders.length})`,
+          columns: ['N° Pedido', 'Fecha', 'Estado', 'Total'],
+          columnAlign: { 3: 'right' },
+          rows: orders.map((o) => [
+            o.order_number || '-',
+            String(o.created_at ?? '').slice(0, 10) || '-',
+            o.status || '-',
+            formatCrmMoney(Number(o.total_amount ?? 0)),
+          ]),
+          emptyText: 'Aún no tienes pedidos registrados.',
+        },
+        {
+          title: `Compras automáticas (${recurring.length})`,
+          columns: ['Producto', 'Cantidad', 'Frecuencia', 'Próxima entrega', 'Estado'],
+          columnAlign: { 1: 'center' },
+          rows: recurring.map((r) => [
+            r.product_name || '-',
+            r.quantity ?? 1,
+            `Cada ${r.frequency_days} días`,
+            r.next_execution_date || '-',
+            r.status === 'active' ? 'Activa' : 'Pausada',
+          ]),
+          emptyText: 'Sin compras automáticas configuradas.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E4E0D6] bg-white p-5">
@@ -150,6 +195,11 @@ export function CrmPortalView({ slug, tenantName }: { slug: string; tenantName: 
             </p>
           </div>
         </div>
+        <CrmPdfExportButton
+          onExport={handleExportHistoryPdf}
+          label="Descargar historial PDF"
+          disabled={orders.length === 0 && recurring.length === 0}
+        />
       </div>
 
       {msg && (

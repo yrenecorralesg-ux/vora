@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -177,6 +179,47 @@ export function CrmTasksView({
   const pendingCount = tasks.filter((t) => t.status !== 'completada').length;
   const doneCount = tasks.filter((t) => t.status === 'completada').length;
 
+  async function handleExportPdf() {
+    const filterLabels: Record<typeof statusFilter, string> = {
+      pendiente: 'Pendientes',
+      completada: 'Completados',
+      all: 'Todos',
+    };
+
+    await exportCrmPdf({
+      filename: `historial-seguimientos-${slug}-${statusFilter}`,
+      title: 'Agenda e Historial de Seguimientos',
+      subtitle: 'Compromisos, llamadas y recordatorios comerciales del equipo CRM',
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Vista', value: filterLabels[statusFilter] },
+        { label: 'Registros', value: String(visibleTasks.length) },
+      ],
+      kpis: [
+        { label: 'Total seguimientos', value: String(tasks.length) },
+        { label: 'Pendientes', value: String(pendingCount) },
+        { label: 'Completados', value: String(doneCount) },
+      ],
+      sections: [
+        {
+          title: `Listado de seguimientos (${visibleTasks.length})`,
+          columns: ['Fecha límite', 'Seguimiento', 'Cliente', 'Tipo', 'Asesor', 'Estado', 'Notas'],
+          rows: visibleTasks.map((t) => [
+            t.due_date || '-',
+            t.title,
+            t.client_name,
+            TASK_TYPE_LABELS[t.task_type] ?? t.task_type,
+            t.assigned_advisor_name || 'Sin asignar',
+            t.status === 'completada' ? 'Completado' : 'Pendiente',
+            t.notes || '-',
+          ]),
+          emptyText: 'No hay seguimientos en la vista seleccionada.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -186,14 +229,20 @@ export function CrmTasksView({
         icon={<ListTodo className="h-5 w-5" />}
         onRefreshDone={() => void load()}
         actions={
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setShowCreate(true)}
-            className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
-          >
-            <Plus className="h-3.5 w-3.5" /> Nuevo seguimiento
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportPdf}
+              disabled={visibleTasks.length === 0}
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowCreate(true)}
+              className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> Nuevo seguimiento
+            </Button>
+          </div>
         }
       />
 

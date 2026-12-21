@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -108,6 +110,76 @@ export function CrmConversationsView({ slug }: { slug: string }) {
     }
   }
 
+  async function handleExportAllConversationsPdf() {
+    await exportCrmPdf({
+      filename: `historial-conversaciones-${slug}`,
+      title: 'Historial de Conversaciones CRM',
+      subtitle: 'Resumen centralizado de chats de WhatsApp, web y feria',
+      slug,
+      orientation: 'landscape',
+      metadata: [{ label: 'Conversaciones', value: String(conversations.length) }],
+      kpis: [
+        { label: 'Total chats', value: String(conversations.length) },
+        {
+          label: 'En atención',
+          value: String(conversations.filter((c) => c.status === 'human').length),
+        },
+        {
+          label: 'Asistente',
+          value: String(conversations.filter((c) => c.status === 'bot').length),
+        },
+        {
+          label: 'Cerradas',
+          value: String(conversations.filter((c) => c.status === 'closed').length),
+        },
+      ],
+      sections: [
+        {
+          title: `Listado de conversaciones (${conversations.length})`,
+          columns: ['Contacto', 'Canal / Dato', 'Estado', 'Asesor asignado', 'Última actividad'],
+          rows: conversations.map((c) => [
+            c.contact_name || '-',
+            c.external_contact || c.channel || '-',
+            CONV_STATUS[c.status]?.label ?? c.status ?? '-',
+            c.assigned_advisor_name || 'Sin asignar',
+            String(c.updated_at ?? c.created_at ?? '').slice(0, 16).replace('T', ' ') || '-',
+          ]),
+          emptyText: 'Sin conversaciones registradas.',
+        },
+      ],
+    });
+  }
+
+  async function handleExportActiveChatPdf() {
+    if (!activeConv) return;
+    await exportCrmPdf({
+      filename: `chat-${activeConv.contact_name || 'cliente'}-${slug}`,
+      title: `Historial de Chat: ${activeConv.contact_name}`,
+      subtitle: 'Transcripción completa de mensajes registrados en el CRM',
+      slug,
+      orientation: 'portrait',
+      metadata: [
+        { label: 'Contacto', value: activeConv.external_contact || activeConv.channel || 'Web' },
+        { label: 'Estado', value: CONV_STATUS[activeConv.status]?.label ?? activeConv.status ?? '-' },
+        { label: 'Asesor', value: activeConv.assigned_advisor_name || 'Sin asignar' },
+        { label: 'Mensajes', value: String(messages.length) },
+      ],
+      sections: [
+        {
+          title: `Mensajes (${messages.length})`,
+          columns: ['Fecha / Hora', 'Remitente', 'Dirección', 'Mensaje'],
+          rows: messages.map((m) => [
+            String(m.created_at ?? '').slice(0, 16).replace('T', ' ') || '-',
+            SENDER_LABELS[m.sender_type] ?? m.sender_type ?? 'Mensaje',
+            m.direction === 'outbound' ? 'Salida' : 'Entrada',
+            m.body || '-',
+          ]),
+          emptyText: 'Esta conversación no tiene mensajes registrados.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -117,14 +189,20 @@ export function CrmConversationsView({ slug }: { slug: string }) {
         icon={<MessageSquare className="h-5 w-5" />}
         onRefreshDone={() => void load(activeId)}
         actions={
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setShowNew(true)}
-            className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
-          >
-            <Plus className="h-3.5 w-3.5" /> Nueva conversación
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportAllConversationsPdf}
+              disabled={conversations.length === 0}
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowNew(true)}
+              className="h-9 gap-1.5 rounded-xl bg-[var(--crm-primary,#144D37)] text-xs text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> Nueva conversación
+            </Button>
+          </div>
         }
       />
 
@@ -189,6 +267,13 @@ export function CrmConversationsView({ slug }: { slug: string }) {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <CrmPdfExportButton
+                    onExport={handleExportActiveChatPdf}
+                    label="Exportar chat"
+                    size="compact"
+                    disabled={messages.length === 0}
+                    title="Exportar historial de esta conversación en PDF"
+                  />
                   {activeConv.customer_id && (
                     <Link
                       href={`/t/${slug}/crm/orders?new=1&customer_id=${encodeURIComponent(activeConv.customer_id)}`}

@@ -18,12 +18,14 @@ import {
   X,
 } from 'lucide-react';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import {
   CrmProductPicker,
   type PickableCatalogProduct,
   type SelectedCartItem,
 } from '@/components/crm/crm-product-picker';
 import { CRM_PAYMENT_METHODS, formatCrmMoney } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -215,6 +217,59 @@ export function CrmCaptureView({ slug }: { slug: string }) {
     archived: 'Archivado',
   };
 
+  async function handleExportPdf() {
+    const convertedCount = submissions.filter((s) => s.status === 'converted').length;
+    const contactedCount = submissions.filter((s) => s.status === 'contacted').length;
+    const pendingCount = submissions.filter((s) => s.status === 'pending').length;
+
+    await exportCrmPdf({
+      filename: `historial-ferias-${slug}`,
+      title: 'Reporte e Historial de Ferias y Captura',
+      subtitle: 'Resumen de eventos, stands y visitantes registrados por código QR',
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Feria activa', value: activeFairLabel },
+        { label: 'Ferias registradas', value: String(fairs.length) },
+        { label: 'Visitantes capturados', value: String(submissions.length) },
+      ],
+      kpis: [
+        { label: 'Ferias / Eventos', value: String(fairs.length) },
+        { label: 'Visitantes totales', value: String(submissions.length) },
+        { label: 'Pendientes / Contactados', value: `${pendingCount} / ${contactedCount}` },
+        { label: 'Convertidos (Compró)', value: String(convertedCount) },
+      ],
+      sections: [
+        {
+          title: `Ferias y eventos (${fairs.length})`,
+          columns: ['Evento', 'Stand', 'Lugar', 'Ciudad', 'Inicio', 'Cierre'],
+          rows: fairs.map((f) => [
+            f.name || '-',
+            f.stand_number || '-',
+            f.venue || '-',
+            f.city || '-',
+            f.start_date || '-',
+            f.end_date || '-',
+          ]),
+          emptyText: 'Sin ferias registradas.',
+        },
+        {
+          title: `Registros capturados (${submissions.length})`,
+          columns: ['Fecha', 'Visitante', 'Contacto', 'Feria / Stand', 'Interés / Notas', 'Estado'],
+          rows: submissions.map((s) => [
+            String(s.created_at ?? '').slice(0, 10) || '-',
+            s.full_name || '-',
+            [s.phone, s.email].filter(Boolean).join(' / ') || '-',
+            s.fair_name || '-',
+            s.products_bought || '-',
+            STATUS_LABELS[s.status] ?? s.status ?? '-',
+          ]),
+          emptyText: 'Aún no hay visitantes registrados mediante QR.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -225,6 +280,10 @@ export function CrmCaptureView({ slug }: { slug: string }) {
         onRefreshDone={() => void load()}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportPdf}
+              disabled={fairs.length === 0 && submissions.length === 0}
+            />
             {posActive && (
               <Link
                 href={`/t/${slug}/pos`}

@@ -19,7 +19,9 @@ import {
 } from 'lucide-react';
 import type { CrmCatalogProduct, CrmCatalogSource } from '@/lib/crm/catalog-bridge';
 import { CrmPageHeader } from '@/components/crm/crm-page-header';
+import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import { formatCrmMoney, formatCrmStockBadge } from '@/lib/crm/catalog';
+import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -296,6 +298,64 @@ export function CrmProductsView({ slug }: { slug: string }) {
 
   const hasActiveFilters = Boolean(q.trim() || categoryFilter);
 
+  async function handleExportPdf() {
+    const isHiddenTab = activeTab === 'hidden' && canManageExcluded;
+    await exportCrmPdf({
+      filename: `catalogo-productos-${slug}-${isHiddenTab ? 'ocultos' : 'visibles'}`,
+      title: isHiddenTab ? 'Reporte de Productos Ocultos CRM' : 'Reporte de Catálogo de Productos CRM',
+      subtitle: sourceSubtitle,
+      slug,
+      orientation: 'landscape',
+      metadata: [
+        { label: 'Vista', value: isHiddenTab ? 'Ocultos' : 'Visibles' },
+        ...(categoryFilter ? [{ label: 'Categoría', value: categoryFilter }] : []),
+        ...(q.trim() ? [{ label: 'Búsqueda', value: q.trim() }] : []),
+        { label: 'Registros', value: String(displayedItems.length) },
+      ],
+      kpis: [
+        { label: 'Catálogo visible', value: String(activeItems.length) },
+        { label: 'Disponibles', value: String(availableCount) },
+        { label: 'Pocas unidades', value: String(lowCount) },
+        {
+          label: isHiddenTab ? 'Ocultos' : 'Agotados',
+          value: String(isHiddenTab ? hiddenItems.length : outCount),
+        },
+      ],
+      sections: [
+        {
+          title: `${isHiddenTab ? 'Productos ocultos' : 'Productos visibles'} (${displayedItems.length})`,
+          columns: [
+            'SKU',
+            'Producto',
+            'Categoría',
+            'Disponibilidad',
+            'Stock',
+            'Precio base',
+            'Precio especial',
+            'Desc. %',
+            'Precio final',
+          ],
+          columnAlign: { 4: 'right', 5: 'right', 6: 'right', 7: 'right', 8: 'right' },
+          rows: displayedItems.map((item) => {
+            const badge = formatCrmStockBadge(item.stock_badge, item.available_stock);
+            return [
+              item.sku,
+              item.name,
+              item.category,
+              badge.label,
+              item.track_stock ? `${item.available_stock} ${item.unit}` : 'Servicio',
+              formatCrmMoney(item.base_price_usd),
+              item.custom_price_usd !== null ? formatCrmMoney(item.custom_price_usd) : '-',
+              `${item.discount_percent}%`,
+              formatCrmMoney(item.effective_price_usd),
+            ];
+          }),
+          emptyText: 'No hay productos para los filtros seleccionados.',
+        },
+      ],
+    });
+  }
+
   return (
     <div className="space-y-4">
       <CrmPageHeader
@@ -310,6 +370,10 @@ export function CrmProductsView({ slug }: { slug: string }) {
         onRefreshDone={() => void load()}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <CrmPdfExportButton
+              onExport={handleExportPdf}
+              disabled={displayedItems.length === 0}
+            />
             {source === 'crm' && (
               <Button
                 type="button"
