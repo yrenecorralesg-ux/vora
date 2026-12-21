@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Lock, KeyRound, UserCheck, X, Wifi, WifiOff, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { Lock, KeyRound, UserCheck, UserCircle2, X, Wifi, WifiOff, CheckCircle2, ShieldAlert } from 'lucide-react';
 import { usePos } from './pos-context';
 import { isPosOperatorRole } from '@/lib/role-modules';
 
@@ -34,6 +34,7 @@ export function PosOperatorModal() {
     reloadStaff,
     activeTenantSlug,
     showNotification,
+    navigateTo,
   } = usePos();
 
   const [tab, setTab] = useState<'switch' | 'pin'>('switch');
@@ -200,24 +201,37 @@ export function PosOperatorModal() {
         </div>
 
         {!isTerminalLocked && (
-          <div className="grid grid-cols-2 gap-2 rounded-2xl bg-[#F6F5F0] p-1 text-xs font-bold">
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2 rounded-2xl bg-[#F6F5F0] p-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setTab('switch')}
+                className={`rounded-xl py-2 transition ${
+                  tab === 'switch' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#52635A]'
+                }`}
+              >
+                Cambiar / Bloquear
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('pin')}
+                className={`rounded-xl py-2 transition ${
+                  tab === 'pin' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#52635A]'
+                }`}
+              >
+                Mi PIN ({me?.has_pin ? 'Activo' : 'Sin PIN'})
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => setTab('switch')}
-              className={`rounded-xl py-2 transition ${
-                tab === 'switch' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#52635A]'
-              }`}
+              onClick={() => {
+                setIsOperatorModalOpen(false);
+                navigateTo('POS-PROFILE');
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#DCE3DF] bg-white py-2 text-xs font-semibold text-[#111827] hover:bg-[#F6F5F0] transition"
             >
-              Cambiar / Bloquear
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('pin')}
-              className={`rounded-xl py-2 transition ${
-                tab === 'pin' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#52635A]'
-              }`}
-            >
-              Mi PIN ({me?.has_pin ? 'Activo' : 'Sin PIN'})
+              <UserCircle2 className="h-3.5 w-3.5 text-[#1E6B4E]" />
+              <span>Ver / Editar mi perfil (nombre, apellido, teléfono...)</span>
             </button>
           </div>
         )}

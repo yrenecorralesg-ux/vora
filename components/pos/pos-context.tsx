@@ -143,7 +143,8 @@ export type PosViewKey =
   | 'POS-17'
   | 'POS-18'
   | 'POS-19'
-  | 'POS-20';
+  | 'POS-20'
+  | 'POS-PROFILE';
 
 export interface PosTenantBranding {
   primaryColor: string;
@@ -2252,19 +2253,41 @@ export function PosProvider({
   const generateAccountingSalesBookCsv = (params?: { startDate?: string; endDate?: string }): string =>
     buildSalesBookCsv(sales, params);
 
-  const salesReps: PosSalesRep[] = useMemo(
-    () =>
-      staffUsers
-        .filter((u) => u.role === 'pos_sales_rep' && u.is_active)
-        .map((u) => ({
-          id: u.id,
-          name: u.name,
-          code: (u.email ?? u.name).split('@')[0].toUpperCase().slice(0, 12),
-          commission_rate_percent: 0,
-          is_active: true,
-        })),
-    [staffUsers],
-  );
+  const salesReps: PosSalesRep[] = useMemo(() => {
+    const map = new Map<string, PosSalesRep>();
+    if (me?.id && me.role !== 'pos_auditor') {
+      map.set(me.id, {
+        id: me.id,
+        name: me.name,
+        role: me.role,
+        code: (me.email ?? me.name).split('@')[0].toUpperCase().slice(0, 12),
+        commission_rate_percent: 0,
+        is_active: true,
+      });
+    }
+    for (const u of staffUsers) {
+      if (!u.is_active || u.role === 'pos_auditor' || map.has(u.id)) continue;
+      map.set(u.id, {
+        id: u.id,
+        name: u.name,
+        role: u.role,
+        code: (u.email ?? u.name).split('@')[0].toUpperCase().slice(0, 12),
+        commission_rate_percent: 0,
+        is_active: true,
+      });
+    }
+    return Array.from(map.values());
+  }, [staffUsers, me]);
+
+  useEffect(() => {
+    setSelectedSalesRep((prev) => {
+      if (!prev) return prev;
+      const fresh = salesReps.find((r) => r.id === prev.id);
+      if (!fresh) return prev;
+      if (fresh.name === prev.name && fresh.role === prev.role) return prev;
+      return fresh;
+    });
+  }, [salesReps]);
   const promotions: PosPromotion[] = [];
 
   // Cart operations

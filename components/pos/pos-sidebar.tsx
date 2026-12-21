@@ -34,10 +34,12 @@ import {
   RefreshCw,
   ShoppingCart,
   Sliders,
+  UserCircle2,
 } from 'lucide-react';
 import { usePos } from './pos-context';
 import { cn } from '@/lib/utils';
 import { canAccessPosView, isFullCrossModuleRole } from '@/lib/role-modules';
+import { getUserInitials } from '@/lib/user-profile';
 
 export function PosSidebar() {
   const {
@@ -52,7 +54,6 @@ export function PosSidebar() {
     isCrmEnabled,
     can,
     offlineQueueCount,
-    setIsOperatorModalOpen,
     setIsTerminalLocked,
     clearOfflineSigningSession,
   } = usePos();
@@ -435,19 +436,24 @@ export function PosSidebar() {
       </div>
 
       {/* Pie de Barra Lateral: Operador y Salida */}
-      <div className="flex flex-col gap-2 pt-4 border-t border-white/10">
-        {/* Resumen del Operador en Sesión (clic para cambiar operador o configurar PIN) */}
+      <div className="flex flex-col gap-1.5 pt-4 border-t border-white/10">
+        {/* Resumen del Operador en Sesión (clic para abrir Mi Perfil) */}
         <button
           type="button"
-          onClick={() => setIsOperatorModalOpen(true)}
-          title="Cambiar operador o configurar mi PIN"
-          className="flex w-full items-center gap-3 rounded-2xl p-2.5 bg-black/20 text-left text-xs hover:bg-black/30 transition"
+          onClick={() => navigateTo('POS-PROFILE')}
+          title="Ver y editar mi perfil"
+          className={cn(
+            'flex w-full items-center gap-3 rounded-2xl p-2.5 text-left text-xs transition',
+            currentView === 'POS-PROFILE'
+              ? 'bg-white/20 ring-1 ring-white/30'
+              : 'bg-black/20 hover:bg-black/30',
+          )}
         >
           <div
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-bold text-white text-[11px]"
             style={{ backgroundColor: secondaryColor }}
           >
-            {activeUser.name.slice(0, 2).toUpperCase()}
+            {getUserInitials(activeUser.name, activeUser.email)}
           </div>
           <div className="flex flex-col min-w-0 flex-1">
             <span className="truncate font-bold text-white">{activeUser.name}</span>
@@ -469,6 +475,21 @@ export function PosSidebar() {
               } as Record<string, string>)[activeUser.role] ?? activeUser.role}
             </span>
           </div>
+        </button>
+
+        {/* Acceso directo a Mi Perfil */}
+        <button
+          type="button"
+          onClick={() => navigateTo('POS-PROFILE')}
+          className={cn(
+            'flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition',
+            currentView === 'POS-PROFILE'
+              ? 'bg-white/20 text-white'
+              : 'text-white/85 hover:bg-white/10 hover:text-white',
+          )}
+        >
+          <UserCircle2 className="h-4 w-4 shrink-0" />
+          <span>Mi perfil</span>
         </button>
 
         {/* Bloquear terminal sin cerrar sesión */}

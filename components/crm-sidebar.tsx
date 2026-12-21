@@ -22,6 +22,7 @@ import {
   Warehouse,
   Truck,
   Menu,
+  UserCircle2,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -167,6 +168,30 @@ export function CrmSidebar({
             </Link>
           );
         })}
+
+        <div className="pt-2 mt-2 border-t border-white/10">
+          <Link
+            href={`/t/${slug}/profile`}
+            onClick={() => setOpen(false)}
+            className={cn(
+              'group flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-medium transition-all duration-150',
+              pathname === `/t/${slug}/profile`
+                ? 'text-white shadow-md'
+                : 'text-[#8f92a9] hover:bg-white/5 hover:text-white',
+            )}
+            style={
+              pathname === `/t/${slug}/profile`
+                ? {
+                    backgroundColor: activeBg,
+                    boxShadow: '0 4px 14px -1px rgba(20, 100, 69, 0.35)',
+                  }
+                : undefined
+            }
+          >
+            <UserCircle2 className="h-4 w-4 shrink-0" />
+            <span className="truncate">Mi perfil</span>
+          </Link>
+        </div>
       </nav>
 
       {/* Bottom Banner Image / Placeholder (No crop) */}

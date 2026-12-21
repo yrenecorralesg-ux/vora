@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { usePos } from './pos-context';
 import { VE_BANKS } from '@/lib/pos-pago-movil';
+import { formatUserRoleLabel } from '@/lib/user-profile';
 import type { PosSale } from '@/lib/types';
 import { kickCashDrawer } from '@/lib/pos-hardware';
 
@@ -698,36 +699,59 @@ export function PosView06Checkout() {
         </div>
 
         {/* Asesor de Venta / Comisiones (pos_sales_commissions) */}
-        {isFuncActive('pos_sales_commissions') && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-3 text-xs">
-            <div className="flex items-center gap-2">
-              <UserCheck className="h-4 w-4 text-[#1E6B4E]" />
-              <span className="font-bold text-[#111827]">Asesor / Vendedor comisionable:</span>
+        {isFuncActive('pos_sales_commissions') && (() => {
+          const selfSalesRep = salesReps.find((r) => r.id === activeUser.id) ?? null;
+          const isSelfSelected = Boolean(selfSalesRep && selectedSalesRep?.id === selfSalesRep.id);
+          return (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-3 text-xs">
+              <div className="flex items-center gap-2">
+                <UserCheck className="h-4 w-4 text-[#1E6B4E]" />
+                <span className="font-bold text-[#111827]">Asesor / Vendedor comisionable:</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedSalesRep?.id ?? ''}
+                  onChange={(e) => {
+                    const rep = salesReps.find((r) => r.id === e.target.value) || null;
+                    setSelectedSalesRep(rep);
+                  }}
+                  className="rounded-xl border border-[#DCE3DF] bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] focus:border-[#1E6B4E] focus:outline-none"
+                >
+                  <option value="">(Sin asesor / Venta directa)</option>
+                  {salesReps.map((rep) => {
+                    const isMe = rep.id === activeUser.id;
+                    const roleTxt = rep.role ? formatUserRoleLabel(rep.role) : 'Asesor';
+                    const commTxt = rep.commission_rate_percent > 0 ? ` · ${rep.commission_rate_percent}%` : '';
+                    return (
+                      <option key={rep.id} value={rep.id}>
+                        {rep.name}{isMe ? ' (Yo)' : ''} · {roleTxt}{commTxt}
+                      </option>
+                    );
+                  })}
+                </select>
+                {selfSalesRep && !isSelfSelected && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSalesRep(selfSalesRep)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#1E6B4E]/30 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#1E6B4E] hover:bg-[#DCFCE7]/50 transition"
+                    title="Asignarme como asesor de esta venta"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" />
+                    <span>Asignarme</span>
+                  </button>
+                )}
+                {selectedSalesRep && (
+                  <span className="rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[10px] font-bold text-[#14532D]">
+                    {isSelfSelected ? 'Asignado a ti' : `Asesor: ${selectedSalesRep.name}`}
+                    {selectedSalesRep.commission_rate_percent > 0
+                      ? ` · ${selectedSalesRep.commission_rate_percent}%`
+                      : ''}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedSalesRep?.id ?? ''}
-                onChange={(e) => {
-                  const rep = salesReps.find((r) => r.id === e.target.value) || null;
-                  setSelectedSalesRep(rep);
-                }}
-                className="rounded-xl border border-[#DCE3DF] bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] focus:border-[#1E6B4E] focus:outline-none"
-              >
-                <option value="">(Sin asesor / Venta directa)</option>
-                {salesReps.map((rep) => (
-                  <option key={rep.id} value={rep.id}>
-                    {rep.name} · ({rep.commission_rate_percent}% comisión)
-                  </option>
-                ))}
-              </select>
-              {selectedSalesRep && (
-                <span className="rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[10px] font-bold text-[#14532D]">
-                  Comisión: {selectedSalesRep.commission_rate_percent}%
-                </span>
-              )}
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Billetera Digital: Usar Saldo a Favor (pos_digital_wallet) */}
         {isFuncActive('pos_digital_wallet') && customerWalletUsd > 0 && (

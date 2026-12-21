@@ -24,6 +24,7 @@ import { PosView17Settings } from '@/components/pos/pos-view-17-settings';
 import { PosView18FiscalConfig } from '@/components/pos/pos-view-18-fiscal-config';
 import { PosView19Users } from '@/components/pos/pos-view-19-users';
 import { PosView20DispatchKds } from '@/components/pos/pos-view-20-dispatch-kds';
+import { PosViewProfile } from '@/components/pos/pos-view-profile';
 import { canAccessPosView, defaultPosViewForRole } from '@/lib/role-modules';
 
 export function PosModuleContent() {
@@ -120,6 +121,7 @@ export function PosModuleContent() {
             {resolvedView === 'POS-18' && (isFuncActive('pos_fiscal') ? <PosView18FiscalConfig /> : <PosView17Settings />)}
             {resolvedView === 'POS-19' && <PosView19Users />}
             {resolvedView === 'POS-20' && (isFuncActive('pos_order_dispatch_kds') ? <PosView20DispatchKds /> : <PosView01Dashboard />)}
+            {resolvedView === 'POS-PROFILE' && <PosViewProfile />}
           </div>
         </main>
       </div>

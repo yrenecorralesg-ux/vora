@@ -363,6 +363,7 @@ export interface PosSalesRep {
   id: string;
   name: string;
   code: string;
+  role?: string;
   commission_rate_percent: number;
   is_active: boolean;
 }

@@ -94,6 +94,7 @@ export function canAccessPosView(params: {
 }): boolean {
   const { view, role, can, isFuncActive } = params;
   if (!role || !canAccessModule(role, 'pos')) return false;
+  if (view === 'POS-PROFILE') return true;
   if (role === 'pos_auditor') {
     if (!POS_AUDITOR_ALLOWED_VIEWS.has(view)) return false;
     if (view === 'POS-16') return isFuncActive('pos_reports') && can('pos.reports.view');
