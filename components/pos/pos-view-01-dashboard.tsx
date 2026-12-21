@@ -87,7 +87,7 @@ export function PosView01Dashboard() {
       navigateTo('POS-02');
       return;
     }
-    navigateTo('POS-03-04');
+    navigateTo('POS-05');
   };
 
   return (

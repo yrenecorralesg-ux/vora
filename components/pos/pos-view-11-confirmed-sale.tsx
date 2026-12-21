@@ -249,7 +249,7 @@ export function PosView11ConfirmedSale() {
 
           <button
             type="button"
-            onClick={() => navigateTo('POS-03-04')}
+            onClick={() => navigateTo('POS-05')}
             className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[#1E6B4E] py-3.5 text-xs font-bold uppercase tracking-wider text-white shadow-md hover:bg-[#16523B]"
           >
             <span>Iniciar nueva venta</span>

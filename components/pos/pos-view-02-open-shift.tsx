@@ -64,7 +64,7 @@ export function PosView02OpenShift() {
         : `Turno abierto en ${registers.find((r) => r.id === activeRegisterId)?.name} con fondo de $${usdVal} USD y ${vesVal} VES.`,
       result.offline ? 'alert' : 'success',
     );
-    navigateTo('POS-03-04');
+    navigateTo('POS-05');
   };
 
   return (
@@ -93,7 +93,7 @@ export function PosView02OpenShift() {
             <div className="mt-3 flex gap-2">
               <button
                 type="button"
-                onClick={() => navigateTo('POS-03-04')}
+                onClick={() => navigateTo('POS-05')}
                 className="rounded-xl border border-[#14532D] bg-[#14532D] px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-white hover:opacity-90"
               >
                 Ir a terminal de venta

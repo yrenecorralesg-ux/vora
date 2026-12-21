@@ -205,7 +205,7 @@ export function PosView05CustomerSelector() {
           <div>
             <h2 className="text-xl font-bold text-[#111827]">Seleccionar cliente</h2>
             <p className="mt-0.5 text-xs text-[#52635A]">
-              Búsqueda por nombre, cédula/RIF, teléfono o correo electrónico.
+              Paso 1 de la venta: selecciona o registra el cliente para luego cargar los productos.
             </p>
           </div>
           <button
@@ -353,7 +353,7 @@ export function PosView05CustomerSelector() {
                 onClick={() => resolvedActiveCust && handleSelectCustomer(resolvedActiveCust)}
                 className="w-full rounded-2xl bg-[#144D37] py-3.5 text-center text-xs font-bold text-white shadow-md transition hover:bg-[#1E6B4E] disabled:opacity-40"
               >
-                Usar este cliente
+                Usar este cliente y cargar productos
               </button>
             </div>
           </div>
