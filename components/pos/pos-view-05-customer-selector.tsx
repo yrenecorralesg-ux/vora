@@ -6,12 +6,64 @@ import { usePos } from './pos-context';
 import type { PosCustomer } from '@/lib/types';
 
 export function PosView05CustomerSelector() {
-  const { customers, selectedCustomer, setSelectedCustomer, navigateTo, showNotification, addCustomer, activeTenantSlug, isOnline } = usePos();
+  const { customers, sales, selectedCustomer, setSelectedCustomer, navigateTo, showNotification, addCustomer, activeTenantSlug, isOnline } = usePos();
 
   const [query, setQuery] = useState('');
-  const [activeCust, setActiveCust] = useState<PosCustomer>(selectedCustomer ?? customers[0]);
+  const [activeCust, setActiveCust] = useState<PosCustomer | undefined>(selectedCustomer ?? customers[0]);
   const [remoteResults, setRemoteResults] = useState<PosCustomer[]>([]);
   const [isSearchingRemote, setIsSearchingRemote] = useState(false);
+
+  const resolvedActiveCust =
+    (activeCust
+      ? customers.find((c) => c.id === activeCust.id) ??
+        remoteResults.find((c) => c.id === activeCust.id) ??
+        activeCust
+      : selectedCustomer ?? customers[0]) ?? null;
+
+  const activeCustHistory = (() => {
+    if (!resolvedActiveCust) {
+      return { count: 0, totalUsd: 0, lastDateLabel: 'Sin compras registradas' };
+    }
+    const custConfirmedSales = sales.filter(
+      (s) => s.customer_id === resolvedActiveCust.id && s.commercial_status === 'confirmada',
+    );
+    const provisionalSales = custConfirmedSales.filter((s) => s.id.startsWith('off-sale-'));
+    const dbCount = Number(resolvedActiveCust.total_purchases_count ?? 0);
+    const dbTotalUsd = Number(resolvedActiveCust.total_purchases_usd ?? 0);
+
+    let count = dbCount;
+    let totalUsd = dbTotalUsd;
+    let lastIso: string | null = resolvedActiveCust.last_purchase_at ?? null;
+
+    if (dbCount === 0 && custConfirmedSales.length > 0) {
+      count = custConfirmedSales.length;
+      totalUsd = custConfirmedSales.reduce((sum, s) => sum + Number(s.total_usd || 0), 0);
+      lastIso = custConfirmedSales[0]?.confirmed_at || custConfirmedSales[0]?.created_at || null;
+    } else if (provisionalSales.length > 0) {
+      count = dbCount + provisionalSales.length;
+      totalUsd = dbTotalUsd + provisionalSales.reduce((sum, s) => sum + Number(s.total_usd || 0), 0);
+      const provIso = provisionalSales[0]?.confirmed_at || provisionalSales[0]?.created_at || null;
+      if (provIso && (!lastIso || provIso > lastIso)) lastIso = provIso;
+    }
+
+    let lastDateLabel = 'Sin compras registradas';
+    if (lastIso) {
+      const parsed = new Date(lastIso);
+      if (!Number.isNaN(parsed.getTime())) {
+        lastDateLabel = `Última compra: ${parsed.toLocaleDateString('es-VE', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })}`;
+      }
+    }
+
+    return {
+      count,
+      totalUsd: Math.round(totalUsd * 100) / 100,
+      lastDateLabel,
+    };
+  })();
 
   // Formulario nuevo cliente
   const [showNewForm, setShowNewForm] = useState(false);
@@ -83,7 +135,7 @@ export function PosView05CustomerSelector() {
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [query, filtered.length, activeTenantSlug]);
+  }, [query, filtered.length, activeTenantSlug, isOnline]);
 
   const displayList = filtered.length > 0 ? filtered : remoteResults;
 
@@ -195,7 +247,7 @@ export function PosView05CustomerSelector() {
                 </thead>
                 <tbody className="divide-y divide-[#E5E9E7]">
                   {displayList.map((c) => {
-                    const isSelected = activeCust?.id === c.id;
+                    const isSelected = resolvedActiveCust?.id === c.id;
                     return (
                       <tr
                         key={c.id}
@@ -256,30 +308,34 @@ export function PosView05CustomerSelector() {
             <div>
               <span className="text-xs font-bold text-[#52635A]">Cliente seleccionado</span>
 
-              {activeCust ? (
+              {resolvedActiveCust ? (
                 <div className="mt-4 flex flex-col items-center text-center">
                   <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#1E6B4E] text-white text-xl font-bold shadow-md">
-                    {activeCust.legal_name.charAt(0)}
+                    {resolvedActiveCust.legal_name.charAt(0)}
                   </div>
                   <h3 className="mt-3 text-base font-bold text-[#111827]">
-                    {activeCust.legal_name}
+                    {resolvedActiveCust.legal_name}
                   </h3>
-                  <p className="text-xs text-[#52635A]">{activeCust.phone ?? 'Sin teléfono registrado'}</p>
-                  <p className="text-xs text-[#52635A]">{activeCust.email ?? 'Sin correo'}</p>
+                  <p className="text-xs text-[#52635A]">{resolvedActiveCust.phone ?? 'Sin teléfono registrado'}</p>
+                  <p className="text-xs text-[#52635A]">{resolvedActiveCust.email ?? 'Sin correo'}</p>
                   <span className="mt-1 text-[11px] font-bold text-[#1E6B4E]">
-                    {activeCust.document_type}-{activeCust.document_number}
+                    {resolvedActiveCust.document_type}-{resolvedActiveCust.document_number}
                   </span>
 
-                  {/* Historial de Compras */}
+                  {/* Historial de Compras (datos reales) */}
                   <div className="mt-6 w-full rounded-2xl bg-white p-4 text-left shadow-2xs">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-[#52635A]">
                       Historial de compras
                     </span>
                     <div className="mt-2 flex items-baseline justify-between">
-                      <span className="text-xs font-bold text-[#111827]">8 compras</span>
-                      <span className="text-sm font-extrabold text-[#111827]">$1,250.00 USD</span>
+                      <span className="text-xs font-bold text-[#111827]">
+                        {activeCustHistory.count} {activeCustHistory.count === 1 ? 'compra' : 'compras'}
+                      </span>
+                      <span className="text-sm font-extrabold text-[#111827]">
+                        ${activeCustHistory.totalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+                      </span>
                     </div>
-                    <span className="mt-1 block text-[10px] text-[#52635A]">Última compra: 12 oct 2026</span>
+                    <span className="mt-1 block text-[10px] text-[#52635A]">{activeCustHistory.lastDateLabel}</span>
                   </div>
                 </div>
               ) : (
@@ -293,8 +349,8 @@ export function PosView05CustomerSelector() {
             <div className="mt-6">
               <button
                 type="button"
-                disabled={!activeCust}
-                onClick={() => activeCust && handleSelectCustomer(activeCust)}
+                disabled={!resolvedActiveCust}
+                onClick={() => resolvedActiveCust && handleSelectCustomer(resolvedActiveCust)}
                 className="w-full rounded-2xl bg-[#144D37] py-3.5 text-center text-xs font-bold text-white shadow-md transition hover:bg-[#1E6B4E] disabled:opacity-40"
               >
                 Usar este cliente
