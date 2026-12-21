@@ -50,6 +50,11 @@ const ruleSchema = z.object({
   is_excluded: z.boolean().default(false),
 });
 
+const restoreAllHiddenSchema = z.object({
+  mode: z.literal('restore_all_hidden'),
+  source_type: z.enum(['crm', 'warehouse', 'pos']),
+});
+
 export async function GET(
   req: NextRequest,
   { params }: { params: { slug: string } },
@@ -173,6 +178,54 @@ export async function PATCH(
     return NextResponse.json({ ok: true, product: data });
   }
 
+  if (raw && raw.mode === 'restore_all_hidden') {
+    if (!canAccessExcludedProducts(ctx)) {
+      return NextResponse.json(
+        { error: 'Tu rol no tiene permiso para gestionar productos ocultos.' },
+        { status: 403 },
+      );
+    }
+    const parsedBatch = restoreAllHiddenSchema.safeParse(raw);
+    if (!parsedBatch.success) {
+      return NextResponse.json(
+        { error: 'Solicitud inválida para restaurar productos ocultos.' },
+        { status: 400 },
+      );
+    }
+    const { source_type } = parsedBatch.data;
+
+    const { error: rulesErr } = await ctx.service
+      .from('crm_product_rules')
+      .update({
+        is_excluded: false,
+        updated_by: ctx.userId,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('tenant_id', ctx.tenantId)
+      .eq('source_type', source_type)
+      .eq('is_excluded', true);
+
+    if (rulesErr) {
+      return crmDbErrorResponse(rulesErr, 'No se pudieron restaurar los productos ocultos.');
+    }
+
+    if (source_type === 'crm') {
+      const { error: crmErr } = await ctx.service
+        .from('crm_products')
+        .update({ status: 'active' })
+        .eq('tenant_id', ctx.tenantId)
+        .eq('status', 'inactive');
+      if (crmErr) {
+        return crmDbErrorResponse(crmErr, 'No se pudieron reactivar los productos inactivos.');
+      }
+    }
+
+    await auditCrm(ctx, 'crm.product_rule.restore_all_hidden', 'crm_product_rules', source_type, {
+      source_type,
+    });
+    return NextResponse.json({ ok: true });
+  }
+
   const parsed = ruleSchema.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json(
@@ -209,6 +262,16 @@ export async function PATCH(
     .single();
 
   if (error) return crmDbErrorResponse(error, 'No se pudo actualizar la regla comercial del producto.');
+
+  if (d.source_type === 'crm' && !d.is_excluded) {
+    await ctx.service
+      .from('crm_products')
+      .update({ status: 'active' })
+      .eq('tenant_id', ctx.tenantId)
+      .eq('id', d.source_id)
+      .eq('status', 'inactive');
+  }
+
   await auditCrm(ctx, 'crm.product_rule.upsert', 'crm_product_rules', d.source_id, d);
 
   return NextResponse.json({ ok: true, rule: data });
