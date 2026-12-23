@@ -114,7 +114,7 @@ export function toClientSettings(
     branch_id: '',
     active_methods: s.active_methods,
     pago_movil_config: pagoMovilConfig ?? null,
-    dispatch_kds_config: dispatchKdsConfig ? getEffectiveDispatchConfig(dispatchKdsConfig) : undefined,
+    dispatch_kds_config: getEffectiveDispatchConfig(dispatchKdsConfig),
     max_cashier_discount_percent: s.max_cashier_discount_percent,
     allow_partial_payments: s.allow_partial_payments,
     cross_currency_change_enabled: true,
@@ -448,6 +448,22 @@ export async function buildSalePayload(params: {
     throw new PosError('La venta tiene saldo pendiente y los pagos parciales no están permitidos.');
   const paymentStatus = balanceUsd <= 0.05 ? 'pagada' : paidUsd + walletUsed > 0 ? 'parcial' : 'pendiente';
 
+  const dispatchCfg = getEffectiveDispatchConfig(config.dispatchKdsConfig);
+  const hasPhysicalLines = lines.some((l) => !l.is_service);
+  const defaultStation = dispatchCfg.stations[0]?.id || 'almacen';
+  const requestedStation =
+    typeof body.dispatch_station === 'string' &&
+    dispatchCfg.stations.some((st) => st.id === body.dispatch_station)
+      ? body.dispatch_station
+      : defaultStation;
+  const requiresDispatch =
+    hasPhysicalLines &&
+    (dispatchCfg.mode === 'automatic' ||
+      (dispatchCfg.mode === 'optional' && Boolean(body.send_to_dispatch)));
+  const dispatchMeta = requiresDispatch
+    ? { required: true, status: 'pendiente', station: requestedStation, completed_skus: [] as string[] }
+    : { required: false, status: 'entregado' };
+
   return {
     idempotency_key: idempotencyKey,
     correlation_id: body.correlation_id ? String(body.correlation_id).slice(0, 200) : null,
@@ -478,6 +494,7 @@ export async function buildSalePayload(params: {
       applied_promotion_title: body.applied_promotion_title ?? null,
       wallet_used_usd: walletUsed,
       wallet_change_deposited_usd: walletDeposited,
+      dispatch: dispatchMeta,
     },
     lines,
     payments,

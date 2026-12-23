@@ -584,7 +584,10 @@ export interface PosDispatchStation {
 
 export type PosDispatchPreset = 'warehouse' | 'restaurant' | 'retail' | 'services' | 'custom';
 
+export type PosDispatchMode = 'disabled' | 'optional' | 'automatic';
+
 export interface PosDispatchConfig {
+  mode: PosDispatchMode;
   preset: PosDispatchPreset;
   title: string;
   subtitle: string;

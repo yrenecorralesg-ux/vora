@@ -50,6 +50,7 @@ export function PosSidebar() {
     currentView,
     navigateTo,
     isFuncActive,
+    isDispatchEnabled,
     isWarehouseEnabled,
     isCrmEnabled,
     can,
@@ -190,7 +191,7 @@ export function PosSidebar() {
         },
       ]
       : []),
-    ...(allowView('POS-20')
+    ...(allowView('POS-20') && isDispatchEnabled
       ? [
         {
           id: 'dispatch_kds',

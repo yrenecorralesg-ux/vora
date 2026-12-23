@@ -1,7 +1,10 @@
-import type { PosDispatchConfig, PosDispatchPreset } from './types';
+import type { PosDispatchConfig, PosDispatchMode, PosDispatchPreset } from './types';
+
+export const VALID_DISPATCH_MODES: readonly PosDispatchMode[] = ['disabled', 'optional', 'automatic'] as const;
 
 export const DISPATCH_PRESETS: Record<Exclude<PosDispatchPreset, 'custom'>, PosDispatchConfig> = {
   warehouse: {
+    mode: 'automatic',
     preset: 'warehouse',
     title: 'Monitor de Picking, Packing y Despacho',
     subtitle: 'Trazabilidad de preparación de pedidos, surtido de almacén y entrega',
@@ -20,6 +23,7 @@ export const DISPATCH_PRESETS: Record<Exclude<PosDispatchPreset, 'custom'>, PosD
     ready_badge_text: '✓ Empacado y Verificado',
   },
   restaurant: {
+    mode: 'automatic',
     preset: 'restaurant',
     title: 'Comandas de Cocina y Preparación (KDS)',
     subtitle: 'Trazabilidad en tiempo real para cocina, barra y pase de pedidos',
@@ -39,6 +43,7 @@ export const DISPATCH_PRESETS: Record<Exclude<PosDispatchPreset, 'custom'>, PosD
     ready_badge_text: '✓ En Pase / Listo',
   },
   retail: {
+    mode: 'optional',
     preset: 'retail',
     title: 'Comandas de Despacho y Almacén (KDS)',
     subtitle: 'Trazabilidad en tiempo real para bodega, mostrador y empaque',
@@ -57,6 +62,7 @@ export const DISPATCH_PRESETS: Record<Exclude<PosDispatchPreset, 'custom'>, PosD
     ready_badge_text: '✓ Empacado',
   },
   services: {
+    mode: 'automatic',
     preset: 'services',
     title: 'Tablero de Órdenes y Servicios Técnicos',
     subtitle: 'Control de flujo de trabajo técnico, reparación y control de calidad',
@@ -79,8 +85,12 @@ export const DISPATCH_PRESETS: Record<Exclude<PosDispatchPreset, 'custom'>, PosD
 export function getEffectiveDispatchConfig(config?: Partial<PosDispatchConfig> | null): PosDispatchConfig {
   const presetKey = config?.preset || 'retail';
   const base = DISPATCH_PRESETS[presetKey as keyof typeof DISPATCH_PRESETS] || DISPATCH_PRESETS.retail;
+  // Por defecto para tiendas nuevas / sin configurar: entrega inmediata en caja sin pasar por despacho.
+  const mode: PosDispatchMode =
+    config?.mode && VALID_DISPATCH_MODES.includes(config.mode) ? config.mode : 'disabled';
 
   return {
+    mode,
     preset: (config?.preset as PosDispatchPreset) || base.preset,
     title: config?.title?.trim() || base.title,
     subtitle: config?.subtitle?.trim() || base.subtitle,

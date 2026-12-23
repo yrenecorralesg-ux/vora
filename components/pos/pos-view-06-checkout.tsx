@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   Smartphone,
@@ -13,9 +13,11 @@ import {
   Wallet,
   UserCheck,
   Percent,
+  Boxes,
 } from 'lucide-react';
 import { usePos } from './pos-context';
 import { VE_BANKS } from '@/lib/pos-pago-movil';
+import { getEffectiveDispatchConfig } from '@/lib/pos-dispatch-presets';
 import { formatUserRoleLabel } from '@/lib/user-profile';
 import type { PosSale } from '@/lib/types';
 import { kickCashDrawer } from '@/lib/pos-hardware';
@@ -59,6 +61,8 @@ export function PosView06Checkout() {
     setLastConfirmedSale,
     showNotification,
     isFuncActive,
+    dispatchMode,
+    isDispatchEnabled,
     isOnline,
     activeTenantSlug,
     salesReps,
@@ -75,6 +79,23 @@ export function PosView06Checkout() {
   // Billetera Digital & Saldo a Favor (pos_digital_wallet)
   const [depositChangeToWallet, setDepositChangeToWallet] = useState<boolean>(false);
   const [useCustomerWallet, setUseCustomerWallet] = useState<boolean>(false);
+
+  // Despacho / KDS según modo configurado (disabled | optional | automatic)
+  const dispatchConfig = useMemo(
+    () => getEffectiveDispatchConfig(settings.dispatch_kds_config),
+    [settings.dispatch_kds_config],
+  );
+  const hasPhysicalItems = cart.some((c) => !c.isService);
+  const [sendToDispatch, setSendToDispatch] = useState<boolean>(false);
+  const [dispatchStation, setDispatchStation] = useState<string>(
+    dispatchConfig.stations[0]?.id || 'almacen',
+  );
+
+  useEffect(() => {
+    if (dispatchConfig.stations.length > 0 && !dispatchConfig.stations.some((s) => s.id === dispatchStation)) {
+      setDispatchStation(dispatchConfig.stations[0].id);
+    }
+  }, [dispatchConfig.stations, dispatchStation]);
 
   // Pagos aplicados a esta operación
   const [appliedPayments, setAppliedPayments] = useState<Array<{
@@ -402,6 +423,11 @@ export function PosView06Checkout() {
 
     const finalNotes = [cartNotes, creditNoteSegment].filter(Boolean).join(' | ');
 
+    const willDispatch =
+      isDispatchEnabled &&
+      hasPhysicalItems &&
+      (dispatchMode === 'automatic' || (dispatchMode === 'optional' && sendToDispatch));
+
     const salePayload = {
       branch_id: activeBranch.id,
       shift_id: activeShift.id,
@@ -455,6 +481,8 @@ export function PosView06Checkout() {
       sales_rep_name: isFuncActive('pos_sales_commissions') ? selectedSalesRep?.name : undefined,
       wallet_change_deposited_usd: isFuncActive('pos_digital_wallet') && depositChangeToWallet ? totalChangeUsd : undefined,
       wallet_used_usd: isFuncActive('pos_digital_wallet') && useCustomerWallet ? walletUsedUsd : undefined,
+      send_to_dispatch: willDispatch,
+      dispatch_station: willDispatch ? dispatchStation : undefined,
     };
 
     let confirmedSale: PosSale | null = null;
@@ -612,6 +640,13 @@ export function PosView06Checkout() {
           status: 'generado',
           created_at: nowIso,
         },
+        ...( {
+          metadata: {
+            dispatch: willDispatch
+              ? { required: true, status: 'pendiente', station: dispatchStation, completed_skus: [] }
+              : { required: false, status: 'entregado' },
+          },
+        } as Record<string, unknown> ),
       };
       const saved = await recordOfflineSale({ salePayload, provisionalSale });
       confirmedSale = saved.sale;
@@ -623,6 +658,7 @@ export function PosView06Checkout() {
     }
 
     setLastConfirmedSale(confirmedSale);
+    setSendToDispatch(false);
     clearCart();
     if (!isProvisional) {
       reloadProducts().catch(() => {});
@@ -1456,6 +1492,77 @@ export function PosView06Checkout() {
                 ))
               )}
             </div>
+
+            {/* Control de Despacho / KDS en Cobro (solo si el modo está activo) */}
+            {isDispatchEnabled && hasPhysicalItems && dispatchMode === 'optional' && (
+              <div className="mt-5 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-3.5 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sendToDispatch}
+                    onChange={(e) => setSendToDispatch(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-[#1E6B4E]"
+                  />
+                  <div className="text-xs">
+                    <span className="font-bold text-[#111827] flex items-center gap-1.5">
+                      <Boxes className="h-3.5 w-3.5 text-[#1E6B4E]" />
+                      <span>Enviar a despacho / preparación</span>
+                    </span>
+                    <p className="mt-0.5 text-[11px] text-[#52635A]">
+                      {sendToDispatch
+                        ? 'Se creará una comanda en el monitor de despacho al confirmar.'
+                        : 'Entrega inmediata en mostrador (no genera comanda).'}
+                    </p>
+                  </div>
+                </label>
+
+                {sendToDispatch && dispatchConfig.stations.length > 1 && (
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[#52635A]">
+                      Estación destino
+                    </label>
+                    <select
+                      value={dispatchStation}
+                      onChange={(e) => setDispatchStation(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-[#DCE3DF] bg-white px-3 py-2 text-xs font-semibold text-[#111827] outline-none"
+                    >
+                      {dispatchConfig.stations.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isDispatchEnabled && hasPhysicalItems && dispatchMode === 'automatic' && (
+              <div className="mt-5 rounded-2xl border border-[#86EFAC] bg-[#DCFCE7]/40 p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#14532D]">
+                  <Boxes className="h-3.5 w-3.5" />
+                  <span>Esta venta generará comanda automática en despacho</span>
+                </div>
+                {dispatchConfig.stations.length > 1 && (
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[#14532D]">
+                      Estación destino
+                    </label>
+                    <select
+                      value={dispatchStation}
+                      onChange={(e) => setDispatchStation(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-[#86EFAC] bg-white px-3 py-2 text-xs font-semibold text-[#111827] outline-none"
+                    >
+                      {dispatchConfig.stations.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Botón de Confirmación Definitiva */}
             <div className="mt-6 border-t border-[#E5E9E7] pt-4 space-y-2">

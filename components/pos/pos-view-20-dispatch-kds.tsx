@@ -19,6 +19,7 @@ import type { PosDispatchOrder } from '@/lib/types';
 export function PosView20DispatchKds() {
   const {
     settings,
+    dispatchMode,
     dispatchOrders,
     updateDispatchStatus,
     toggleDispatchItem,
@@ -93,6 +94,9 @@ export function PosView20DispatchKds() {
               </h1>
               <span className="rounded-full bg-[#1E6B4E] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-2xs">
                 En Vivo
+              </span>
+              <span className="rounded-full border border-[#DCE3DF] bg-[#F6F5F0] px-2.5 py-0.5 text-[10px] font-bold text-[#52635A]">
+                {dispatchMode === 'optional' ? 'Modo Opcional' : 'Modo Automático'}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-[#52635A]">

@@ -3,6 +3,7 @@ import { getSupabaseServiceClient } from '@/lib/supabase-server';
 import { authorizeTenantModuleApi, hasTenantPermission, permissionDenied } from '@/lib/tenant-api-auth';
 import { getTenantSettings, loadPosConfig, resolveActorFromOfflineProof, toClientSettings } from '@/lib/pos/server';
 import { validatePagoMovilConfig } from '@/lib/pos-pago-movil';
+import { getEffectiveDispatchConfig } from '@/lib/pos-dispatch-presets';
 import type { PosPaymentMethod } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -142,7 +143,7 @@ export async function POST(
         nextCfg.pago_movil = validatedPagoMovil.value;
       }
       if (body.dispatch_kds_config !== undefined) {
-        nextCfg.dispatch_kds = body.dispatch_kds_config;
+        nextCfg.dispatch_kds = getEffectiveDispatchConfig(body.dispatch_kds_config);
       }
       const { error: tfError } = await service.from('tenant_features').upsert(
         {

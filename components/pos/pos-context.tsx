@@ -14,6 +14,7 @@ import type {
   PosSettings,
   PosPromotion,
   PosSalesRep,
+  PosDispatchMode,
   PosDispatchOrder,
   PosDispatchStatus,
   PosFiscalIntegration,
@@ -38,6 +39,7 @@ import {
 import { loadOfflineSnapshot, saveOfflineSnapshot } from '@/lib/pos-offline-db';
 import { publishCustomerDisplayState } from '@/lib/desktop-bridge';
 import { formatPagoMovilQrPayload } from '@/lib/pos-pago-movil';
+import { getEffectiveDispatchConfig } from '@/lib/pos-dispatch-presets';
 import { canAccessPosView, defaultPosViewForRole } from '@/lib/role-modules';
 import {
   apiError,
@@ -350,6 +352,8 @@ interface PosContextType {
   }>;
 
   // Comandas y Despacho KDS
+  dispatchMode: PosDispatchMode;
+  isDispatchEnabled: boolean;
   dispatchOrders: PosDispatchOrder[];
   updateDispatchStatus: (orderId: string, status: PosDispatchStatus, preparedBy?: string) => Promise<boolean>;
   toggleDispatchItem: (orderId: string, itemSku: string) => Promise<boolean>;
@@ -2276,7 +2280,17 @@ export function PosProvider({
     return { ok: true, returnNumber: retNum, totalRefundedUsd, offline: true };
   };
 
-  const dispatchOrders = useMemo(() => deriveDispatchOrders(sales), [sales]);
+  const effectiveDispatchConfig = useMemo(
+    () => getEffectiveDispatchConfig(settings.dispatch_kds_config),
+    [settings.dispatch_kds_config],
+  );
+  const dispatchMode: PosDispatchMode = effectiveDispatchConfig.mode;
+  const isDispatchEnabled = isFuncActive('pos_order_dispatch_kds') && dispatchMode !== 'disabled';
+
+  const dispatchOrders = useMemo(
+    () => deriveDispatchOrders(sales, dispatchMode, effectiveDispatchConfig.stations[0]?.id || 'almacen'),
+    [sales, dispatchMode, effectiveDispatchConfig.stations],
+  );
 
   const updateDispatch = async (orderId: string, body: Record<string, unknown>) => {
     const opKey = makeOpKey('dsp');
@@ -2820,6 +2834,8 @@ export function PosProvider({
         supervisors,
         reloadStaff,
         requestSupervisorAuthorization,
+        dispatchMode,
+        isDispatchEnabled,
         dispatchOrders,
         updateDispatchStatus,
         toggleDispatchItem,

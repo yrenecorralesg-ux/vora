@@ -1,4 +1,4 @@
-import type { PosDispatchOrder, PosDispatchStatus, PosSale } from '@/lib/types';
+import type { PosDispatchMode, PosDispatchOrder, PosDispatchStatus, PosSale } from '@/lib/types';
 
 /** Usuario real de la empresa visto desde el POS (tenant_memberships + Auth). */
 export interface PosStaffUser {
@@ -75,14 +75,27 @@ export function buildSalesBookCsv(sales: PosSale[], params?: { startDate?: strin
   return '﻿' + [headers.join(';'), ...rows].join('\r\n');
 }
 
-/** Comandas de despacho (POS-20) a partir de las ventas con productos físicos. */
-export function deriveDispatchOrders(sales: PosSale[]): PosDispatchOrder[] {
+/** Comandas de despacho (POS-20) a partir de las ventas físicas según el modo configurado. */
+export function deriveDispatchOrders(
+  sales: PosSale[],
+  mode: PosDispatchMode = 'disabled',
+  defaultStation = 'almacen',
+): PosDispatchOrder[] {
+  if (mode === 'disabled') return [];
   return sales
-    .filter((s) => s.commercial_status !== 'anulada' && (s.lines ?? []).some((l) => !l.is_service))
+    .filter((s) => {
+      if (s.commercial_status === 'anulada' || !(s.lines ?? []).some((l) => !l.is_service)) return false;
+      const meta = ((s as unknown as { metadata?: Record<string, any> }).metadata ?? {}) as Record<string, any>;
+      const dispatch = meta.dispatch as { required?: boolean; status?: PosDispatchStatus } | undefined;
+      if (dispatch?.required === false) return false;
+      if (mode === 'optional') return dispatch?.required === true;
+      return true;
+    })
     .map((s) => {
       const meta = ((s as unknown as { metadata?: Record<string, any> }).metadata ?? {}) as Record<string, any>;
       const dispatch = (meta.dispatch ?? {}) as {
         status?: PosDispatchStatus;
+        station?: string;
         completed_skus?: string[];
         prepared_by?: string;
         completed_at?: string;
@@ -97,7 +110,7 @@ export function deriveDispatchOrders(sales: PosSale[]): PosDispatchOrder[] {
         customer_name: s.customer?.legal_name || 'Consumidor Final',
         created_at: s.created_at,
         status: dispatch.status ?? 'pendiente',
-        station: (dispatch as any).station || 'almacen',
+        station: dispatch.station || defaultStation,
         items: (s.lines ?? [])
           .filter((l) => !l.is_service)
           .map((l) => ({ sku: l.sku_snapshot, name: l.name_snapshot, quantity: l.quantity, completed: done.has(l.sku_snapshot) })),

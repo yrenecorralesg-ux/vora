@@ -29,6 +29,7 @@ import { VE_BANKS, findVeBankName, validatePagoMovilConfig } from '@/lib/pos-pag
 import { DISPATCH_PRESETS, getEffectiveDispatchConfig } from '@/lib/pos-dispatch-presets';
 import type {
   PosDispatchConfig,
+  PosDispatchMode,
   PosDispatchPreset,
   PosDispatchStation,
   PosPaymentMethod,
@@ -45,6 +46,7 @@ export function PosView17Settings() {
     activeUser,
     showNotification,
     navigateTo,
+    isDispatchEnabled,
     exchangeRate,
     refreshExchangeRate,
     isFetchingExchangeRate,
@@ -140,8 +142,9 @@ export function PosView17Settings() {
 
   // Dispatch / KDS (Comandas y Almacén) Config
   const initialDispatchConfig = getEffectiveDispatchConfig(settings.dispatch_kds_config);
+  const [dispatchMode, setDispatchMode] = useState<PosDispatchMode>(initialDispatchConfig.mode);
   const [dispatchPreset, setDispatchPreset] = useState<PosDispatchPreset>(
-    settings.dispatch_kds_config?.preset || 'warehouse',
+    settings.dispatch_kds_config?.preset || 'retail',
   );
   const [dispatchTitle, setDispatchTitle] = useState(initialDispatchConfig.title);
   const [dispatchSubtitle, setDispatchSubtitle] = useState(initialDispatchConfig.subtitle);
@@ -156,19 +159,18 @@ export function PosView17Settings() {
   const [savingDispatchConfig, setSavingDispatchConfig] = useState(false);
 
   useEffect(() => {
-    if (settings.dispatch_kds_config) {
-      const eff = getEffectiveDispatchConfig(settings.dispatch_kds_config);
-      setDispatchPreset(settings.dispatch_kds_config.preset || 'warehouse');
-      setDispatchTitle(eff.title);
-      setDispatchSubtitle(eff.subtitle);
-      setDispatchStations(eff.stations);
-      setDispatchStage1Name(eff.stage1_name);
-      setDispatchStage1Action(eff.stage1_action_label);
-      setDispatchStage2Name(eff.stage2_name);
-      setDispatchStage2Action(eff.stage2_action_label);
-      setDispatchStage3Name(eff.stage3_name);
-      setDispatchStage3Action(eff.stage3_action_label);
-    }
+    const eff = getEffectiveDispatchConfig(settings.dispatch_kds_config);
+    setDispatchMode(eff.mode);
+    setDispatchPreset(eff.preset);
+    setDispatchTitle(eff.title);
+    setDispatchSubtitle(eff.subtitle);
+    setDispatchStations(eff.stations);
+    setDispatchStage1Name(eff.stage1_name);
+    setDispatchStage1Action(eff.stage1_action_label);
+    setDispatchStage2Name(eff.stage2_name);
+    setDispatchStage2Action(eff.stage2_action_label);
+    setDispatchStage3Name(eff.stage3_name);
+    setDispatchStage3Action(eff.stage3_action_label);
   }, [settings.dispatch_kds_config]);
 
   const handleApplyPreset = (presetKey: PosDispatchPreset) => {
@@ -176,6 +178,9 @@ export function PosView17Settings() {
     if (presetKey === 'custom') return;
     const p = DISPATCH_PRESETS[presetKey];
     if (!p) return;
+    if (dispatchMode === 'disabled') {
+      setDispatchMode(p.mode);
+    }
     setDispatchTitle(p.title);
     setDispatchSubtitle(p.subtitle);
     setDispatchStations([...p.stations]);
@@ -220,6 +225,7 @@ export function PosView17Settings() {
   const handleSaveDispatchConfig = async () => {
     setSavingDispatchConfig(true);
     const configToSave: PosDispatchConfig = {
+      mode: dispatchMode,
       preset: dispatchPreset,
       title: dispatchTitle.trim() || 'Comandas y Despacho',
       subtitle: dispatchSubtitle.trim(),
@@ -242,7 +248,15 @@ export function PosView17Settings() {
     if (!res.ok) {
       showNotification('Error', res.error || 'No se pudo guardar la configuración.', 'critical');
     } else {
-      showNotification('Configuración guardada', 'Monitor de despacho actualizado con la nueva terminología.', 'success');
+      showNotification(
+        'Configuración guardada',
+        dispatchMode === 'disabled'
+          ? 'Despacho desactivado: las ventas se entregan de inmediato en caja.'
+          : dispatchMode === 'optional'
+            ? 'Despacho en modo opcional: el cajero elige en el cobro si envía a despacho.'
+            : 'Despacho en modo automático: toda venta física generará comanda.',
+        'success',
+      );
     }
   };
 
@@ -995,7 +1009,7 @@ export function PosView17Settings() {
             <div className="mt-4 space-y-2 max-h-72 overflow-y-auto pr-1">
               {categories.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#DCE3DF] p-6 text-center text-xs text-[#52635A]">
-                  No hay categorías registradas. Haz clic en "+ Nueva categoría" para agregar una.
+                  No hay categorías registradas. Haz clic en &ldquo;+ Nueva categoría&rdquo; para agregar una.
                 </div>
               ) : (
                 categories.map((c) => {
@@ -1097,15 +1111,76 @@ export function PosView17Settings() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => navigateTo('POS-20')}
-            className="rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] px-3.5 py-1.5 text-xs font-bold text-[#111827] hover:bg-[#DCE3DF] transition"
-          >
-            Abrir monitor en vivo
-          </button>
+          {isDispatchEnabled && dispatchMode !== 'disabled' && (
+            <button
+              type="button"
+              onClick={() => navigateTo('POS-20')}
+              className="rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] px-3.5 py-1.5 text-xs font-bold text-[#111827] hover:bg-[#DCE3DF] transition"
+            >
+              Abrir monitor en vivo
+            </button>
+          )}
         </div>
 
+        {/* Modo Operativo del Despacho */}
+        <div className="space-y-2">
+          <label className="block text-xs font-bold text-[#111827]">
+            Modo de despacho al confirmar ventas:
+          </label>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => setDispatchMode('disabled')}
+              className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition ${
+                dispatchMode === 'disabled'
+                  ? 'border-[#1E6B4E] bg-[#DCFCE7]/40 ring-2 ring-[#1E6B4E]/20'
+                  : 'border-[#DCE3DF] bg-[#F6F5F0] hover:bg-[#DCE3DF]/40'
+              }`}
+            >
+              <span className="text-xs font-bold text-[#111827]">Sin despacho (Entrega inmediata)</span>
+              <span className="text-[10px] text-[#52635A]">
+                Ideal para tiendas de mostrador o autoservicio. No genera comandas ni muestra el monitor.
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDispatchMode('optional')}
+              className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition ${
+                dispatchMode === 'optional'
+                  ? 'border-[#1E6B4E] bg-[#DCFCE7]/40 ring-2 ring-[#1E6B4E]/20'
+                  : 'border-[#DCE3DF] bg-[#F6F5F0] hover:bg-[#DCE3DF]/40'
+              }`}
+            >
+              <span className="text-xs font-bold text-[#111827]">Opcional en el cobro</span>
+              <span className="text-[10px] text-[#52635A]">
+                Muestra un switch en el checkout (apagado por defecto) para enviar a despacho solo cuando se necesite.
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDispatchMode('automatic')}
+              className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition ${
+                dispatchMode === 'automatic'
+                  ? 'border-[#1E6B4E] bg-[#DCFCE7]/40 ring-2 ring-[#1E6B4E]/20'
+                  : 'border-[#DCE3DF] bg-[#F6F5F0] hover:bg-[#DCE3DF]/40'
+              }`}
+            >
+              <span className="text-xs font-bold text-[#111827]">Automático en toda venta</span>
+              <span className="text-[10px] text-[#52635A]">
+                Toda venta con productos físicos entra automáticamente a preparación / KDS (restaurantes, bodegas, talleres).
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {dispatchMode === 'disabled' ? (
+          <div className="rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-4 text-xs text-[#52635A]">
+            Con el modo <strong className="text-[#111827]">Sin despacho</strong> activo, las ventas se marcan entregadas de inmediato en caja y la vista <strong>Despacho &amp; KDS</strong> se oculta del menú lateral. Cambia a <strong>Opcional</strong> o <strong>Automático</strong> si necesitas preparar pedidos en bodega o cocina.
+          </div>
+        ) : (
+        <>
         {/* Selector de Presets */}
         <div className="space-y-2">
           <label className="block text-xs font-bold text-[#111827]">
@@ -1370,6 +1445,8 @@ export function PosView17Settings() {
             </div>
           </div>
         </div>
+        </>
+        )}
 
         {/* Botón Guardar Configuración de Despacho */}
         <div className="flex justify-end pt-2">

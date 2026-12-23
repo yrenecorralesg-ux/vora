@@ -28,7 +28,7 @@ import { PosViewProfile } from '@/components/pos/pos-view-profile';
 import { canAccessPosView, defaultPosViewForRole } from '@/lib/role-modules';
 
 export function PosModuleContent() {
-  const { currentView, isModuleEnabled, isFuncActive, activeTenantSlug, tenantName, tenantBranding, me, can } = usePos();
+  const { currentView, isModuleEnabled, isFuncActive, isDispatchEnabled, activeTenantSlug, tenantName, tenantBranding, me, can } = usePos();
 
   const resolvedView =
     me && !canAccessPosView({ view: currentView, role: me.role, can, isFuncActive })
@@ -120,7 +120,7 @@ export function PosModuleContent() {
             {resolvedView === 'POS-17' && <PosView17Settings />}
             {resolvedView === 'POS-18' && (isFuncActive('pos_fiscal') ? <PosView18FiscalConfig /> : <PosView17Settings />)}
             {resolvedView === 'POS-19' && <PosView19Users />}
-            {resolvedView === 'POS-20' && (isFuncActive('pos_order_dispatch_kds') ? <PosView20DispatchKds /> : <PosView01Dashboard />)}
+            {resolvedView === 'POS-20' && (isDispatchEnabled ? <PosView20DispatchKds /> : <PosView01Dashboard />)}
             {resolvedView === 'POS-PROFILE' && <PosViewProfile />}
           </div>
         </main>
