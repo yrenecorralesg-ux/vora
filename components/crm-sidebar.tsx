@@ -59,7 +59,6 @@ export const ALL_CRM_MODULES: CrmNavItem[] = [
   { featureKey: 'crm.customers', label: 'Clientes', href: '/t/[slug]/crm/customers', icon: Users },
   { featureKey: 'capture.fairs', label: 'Captura en feria', href: '/t/[slug]/crm/capture', icon: Store },
   { featureKey: 'crm.segments', label: 'Segmentos', href: '/t/[slug]/crm/segments', icon: PieChart },
-  { featureKey: 'chatbot.guided_web', label: 'Conversaciones', href: '/t/[slug]/crm/conversations', icon: MessageSquare },
   { featureKey: 'integration.shopify', label: 'Tienda virtual', href: '/t/[slug]/crm/integrations', icon: ShoppingBag },
   { featureKey: 'crm.orders', label: 'Pedidos', href: '/t/[slug]/crm/orders', icon: ShoppingCart },
   { featureKey: 'crm.products', label: 'Productos', href: '/t/[slug]/crm/products', icon: Package },

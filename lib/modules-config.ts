@@ -35,7 +35,7 @@ export const CRM_MODULES_CATALOG: Record<string, ModuleDefinition> = {
       { key: 'crm_auto_orders', name: 'Pedidos Automáticos', description: 'Compras recurrentes programadas cada 15, 30, 45 o 60 días con aviso por WhatsApp.', defaultEnabled: true },
       { key: 'crm_capture_fairs', name: 'Captura en Feria', description: 'Código QR de registro y venta rápida en stands o eventos presenciales.', defaultEnabled: true },
       { key: 'crm_products', name: 'Productos y Catálogo', description: 'Catálogo propio CRM o conectado en vivo a Warehouse/POS con precios y disponibilidad.', defaultEnabled: true },
-      { key: 'crm_conversations', name: 'Conversaciones', description: 'Bandeja de mensajes de WhatsApp, web y feria con atención por asesor.', defaultEnabled: true },
+      { key: 'crm_conversations', name: 'Conversaciones', description: 'Bandeja de mensajes de WhatsApp, web y feria con atención por asesor.', defaultEnabled: false },
       { key: 'crm_whatsapp_bot', name: 'Asistente WhatsApp 24/7', description: 'Atención automática con catálogo interactivo, carrito y pase a asesor.', defaultEnabled: false },
       { key: 'crm_campaigns', name: 'Campañas', description: 'Difusión de mensajes comerciales a grupos específicos de clientes.', defaultEnabled: true },
       { key: 'crm_email_channel', name: 'Correo Transaccional', description: 'Envío de notificaciones de pedidos y campañas por correo electrónico.', defaultEnabled: true },

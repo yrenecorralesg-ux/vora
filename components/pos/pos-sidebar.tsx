@@ -423,7 +423,6 @@ export function PosSidebar() {
                     { label: 'Captura en feria', href: '/capture', icon: Store },
                     { label: 'Pedidos automáticos', href: '/auto-orders', icon: RefreshCw },
                     { label: 'Segmentos', href: '/segments', icon: PieChart },
-                    { label: 'Conversaciones', href: '/conversations', icon: MessageSquare },
                     { label: 'Campañas', href: '/campaigns', icon: Megaphone },
                     { label: 'Reportes', href: '/reports', icon: BarChart2 },
                     { label: 'Productos', href: '/products', icon: Package },

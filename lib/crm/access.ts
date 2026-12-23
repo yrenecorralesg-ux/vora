@@ -265,6 +265,8 @@ async function loadContext(
       functions[key] = configured[key];
     }
   }
+  // Submódulo Conversaciones temporalmente deshabilitado.
+  functions.crm_conversations = false;
 
   return {
     ok: true,
