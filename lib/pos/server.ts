@@ -635,13 +635,24 @@ export async function getSale(service: SupabaseClient, tenantId: string, idOrNum
 export async function listShifts(
   service: SupabaseClient,
   tenantId: string,
-  f: { branchId?: string | null; registerId?: string | null; status?: string | null } = {},
+  f: {
+    branchId?: string | null;
+    registerId?: string | null;
+    status?: string | null;
+    cashierUserId?: string | null;
+    from?: string | null;
+    to?: string | null;
+    limit?: number;
+  } = {},
 ): Promise<PosShift[]> {
   let q = service.from('pos_shifts').select('*').eq('tenant_id', tenantId);
   if (f.branchId) q = q.eq('branch_id', f.branchId);
   if (f.registerId) q = q.eq('register_id', f.registerId);
   if (f.status) q = q.eq('status', f.status);
-  const { data, error } = await q.order('opened_at', { ascending: false }).limit(200);
+  if (f.cashierUserId) q = q.eq('cashier_user_id', f.cashierUserId);
+  if (f.from) q = q.gte('opened_at', f.from);
+  if (f.to) q = q.lte('opened_at', f.to);
+  const { data, error } = await q.order('opened_at', { ascending: false }).limit(Math.min(f.limit ?? 200, 500));
   if (error) throw new PosError('No se pudieron cargar los turnos.', 500);
   return (data ?? []).map(mapShift);
 }

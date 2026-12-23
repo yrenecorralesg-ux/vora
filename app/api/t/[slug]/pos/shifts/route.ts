@@ -7,6 +7,7 @@ import {
   getShift,
   getTenantSettings,
   listCashMovements,
+  listSales,
   listShifts,
   resolveActorFromOfflineProof,
   sqlErrorMessage,
@@ -14,6 +15,14 @@ import {
   verifyOfflinePinProof,
   verifySupervisorPin,
 } from '@/lib/pos/server';
+
+const ALL_SHIFTS_ROLES = new Set([
+  'super_admin',
+  'tenant_admin',
+  'pos_store_admin',
+  'pos_supervisor',
+  'pos_auditor',
+]);
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -30,6 +39,92 @@ export async function GET(
   const tenantId = auth.access.tenantId;
 
   try {
+    const canViewAllCashiers =
+      ALL_SHIFTS_ROLES.has(auth.access.role) ||
+      (await hasTenantPermission(auth.access, 'pos.reports.view')) ||
+      (await hasTenantPermission(auth.access, 'pos.refunds.approve'));
+
+    // Detalle completo de un cierre/turno específico (POS-21)
+    const detailShiftId = searchParams.get('detail_shift_id');
+    if (detailShiftId) {
+      const shift = await getShift(service, tenantId, detailShiftId);
+      if (!shift) {
+        return NextResponse.json({ ok: false, error: 'Turno no encontrado.' }, { status: 404 });
+      }
+      if (!canViewAllCashiers && shift.cashier_user_id !== auth.access.userId) {
+        return permissionDenied('Solo puedes consultar el detalle de tus propios cierres de caja.');
+      }
+      const [movements, sales, returnsRes, namesMap] = await Promise.all([
+        listCashMovements(service, tenantId, shift.id),
+        listSales(service, tenantId, { shiftId: shift.id, limit: 500 }),
+        service
+          .from('pos_sale_returns')
+          .select('id, return_number, return_type, reason, total_refunded_usd, total_refunded_ves, refund_method, created_at')
+          .eq('tenant_id', tenantId)
+          .eq('shift_id', shift.id)
+          .order('created_at', { ascending: false })
+          .limit(200),
+        userDisplayNames(
+          service,
+          [shift.cashier_user_id, shift.closed_by].filter((v): v is string => Boolean(v)),
+        ),
+      ]);
+      const returns = (returnsRes.data ?? []).map((r: any) => ({
+        ...r,
+        total_refunded_usd: Number(r.total_refunded_usd ?? 0),
+        total_refunded_ves: Number(r.total_refunded_ves ?? 0),
+      }));
+      return NextResponse.json({
+        ok: true,
+        can_view_all_cashiers: canViewAllCashiers,
+        shift,
+        cashier_name: shift.cashier_name_snapshot || namesMap.get(shift.cashier_user_id) || 'Cajero',
+        closed_by_name: shift.closed_by ? namesMap.get(shift.closed_by) ?? null : null,
+        movements,
+        sales,
+        returns,
+      });
+    }
+
+    // Historial de cierres y turnos con control de visibilidad por rol (POS-21)
+    const scope = searchParams.get('scope');
+    if (scope === 'history') {
+      const requestedCashier = searchParams.get('cashier_user_id');
+      const effectiveCashierId = canViewAllCashiers ? requestedCashier : auth.access.userId;
+      const fromRaw = searchParams.get('from');
+      const toRaw = searchParams.get('to');
+      const fromIso = fromRaw && /^\d{4}-\d{2}-\d{2}$/.test(fromRaw) ? `${fromRaw}T00:00:00.000Z` : fromRaw;
+      const toIso = toRaw && /^\d{4}-\d{2}-\d{2}$/.test(toRaw) ? `${toRaw}T23:59:59.999Z` : toRaw;
+
+      const historyShifts = await listShifts(service, tenantId, {
+        branchId: searchParams.get('branch_id'),
+        registerId: searchParams.get('register_id'),
+        status: searchParams.get('status'),
+        cashierUserId: effectiveCashierId,
+        from: fromIso,
+        to: toIso,
+        limit: 300,
+      });
+      const userIds = Array.from(
+        new Set(
+          historyShifts
+            .flatMap((s) => [s.cashier_user_id, s.closed_by])
+            .filter((v): v is string => Boolean(v)),
+        ),
+      );
+      const namesMap = await userDisplayNames(service, userIds);
+      const closedByNames: Record<string, string> = {};
+      namesMap.forEach((name, id) => {
+        closedByNames[id] = name;
+      });
+      return NextResponse.json({
+        ok: true,
+        can_view_all_cashiers: canViewAllCashiers,
+        shifts: historyShifts,
+        user_names: closedByNames,
+      });
+    }
+
     const registerId = searchParams.get('register_id');
     const shifts = await listShifts(service, tenantId, {
       branchId: searchParams.get('branch_id'),
@@ -40,7 +135,14 @@ export async function GET(
     // Turno abierto completo del usuario en cualquier caja (para reanudarlo o avisarle si está en otra).
     const mine = await getOpenShiftForUser(service, tenantId, auth.access.userId);
     const movements = await listCashMovements(service, tenantId, searchParams.get('shift_id') ?? activeShift?.id);
-    return NextResponse.json({ ok: true, shifts, active_shift: activeShift, my_open_shift: mine, movements });
+    return NextResponse.json({
+      ok: true,
+      can_view_all_cashiers: canViewAllCashiers,
+      shifts,
+      active_shift: activeShift,
+      my_open_shift: mine,
+      movements,
+    });
   } catch (err) {
     const e = err as PosError;
     return NextResponse.json({ ok: false, error: e.message }, { status: e.status ?? 500 });

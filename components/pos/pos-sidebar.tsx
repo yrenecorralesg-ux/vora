@@ -106,6 +106,7 @@ export function PosSidebar() {
     'POS-18',
     'POS-19',
     'POS-20',
+    'POS-21',
   ].includes(currentView);
 
   const allowView = (view: string) =>
@@ -144,6 +145,17 @@ export function PosSidebar() {
           icon: Receipt,
           isActive: currentView === 'POS-13',
           onClick: () => navigateTo('POS-13'),
+        },
+      ]
+      : []),
+    ...(allowView('POS-21')
+      ? [
+        {
+          id: 'shift_closures',
+          label: 'Cierres de Caja',
+          icon: ClipboardCheck,
+          isActive: currentView === 'POS-21',
+          onClick: () => navigateTo('POS-21'),
         },
       ]
       : []),

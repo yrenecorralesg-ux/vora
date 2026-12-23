@@ -146,6 +146,7 @@ export type PosViewKey =
   | 'POS-18'
   | 'POS-19'
   | 'POS-20'
+  | 'POS-21'
   | 'POS-PROFILE';
 
 export interface PosTenantBranding {

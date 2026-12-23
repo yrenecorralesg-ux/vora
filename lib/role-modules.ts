@@ -45,7 +45,7 @@ const POS_STAFF_MGMT_ROLES = new Set([
   'pos_supervisor',
 ]);
 
-const POS_AUDITOR_ALLOWED_VIEWS = new Set(['POS-12', 'POS-13', 'POS-16']);
+const POS_AUDITOR_ALLOWED_VIEWS = new Set(['POS-12', 'POS-13', 'POS-16', 'POS-21']);
 
 export function isFullCrossModuleRole(role: string | null | undefined): boolean {
   return Boolean(role && FULL_CROSS_MODULE_ROLES.has(role));
@@ -111,6 +111,9 @@ export function canAccessPosView(params: {
   }
   if (view === 'POS-20') {
     return isFuncActive('pos_order_dispatch_kds');
+  }
+  if (view === 'POS-21') {
+    return isFuncActive('pos_shifts');
   }
   return true;
 }
