@@ -495,6 +495,16 @@ export async function buildSalePayload(params: {
       wallet_used_usd: walletUsed,
       wallet_change_deposited_usd: walletDeposited,
       dispatch: dispatchMeta,
+      ...(balanceUsd > 0.05
+        ? {
+            credit: {
+              amount_usd: balanceUsd,
+              terms: body.credit_terms ? String(body.credit_terms).slice(0, 120) : null,
+              due_date: body.credit_due_date ? String(body.credit_due_date).slice(0, 32) : null,
+              notes: body.credit_notes ? String(body.credit_notes).slice(0, 500) : null,
+            },
+          }
+        : {}),
     },
     lines,
     payments,
@@ -547,6 +557,9 @@ function mapSale(r: any): PosSale {
   sale.applied_promotion_title = meta.applied_promotion_title ?? null;
   sale.wallet_used_usd = num(meta.wallet_used_usd);
   sale.wallet_change_deposited_usd = num(meta.wallet_change_deposited_usd);
+  sale.credit_terms = meta.credit?.terms ?? null;
+  sale.credit_due_date = meta.credit?.due_date ?? null;
+  sale.credit_notes = meta.credit?.notes ?? null;
   delete sale.pos_sale_lines;
   delete sale.pos_sale_payments;
   delete sale.pos_customers;

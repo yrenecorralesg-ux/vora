@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  CalendarClock,
   CheckCircle2,
   Download,
   Eye,
@@ -24,6 +25,10 @@ import { CrmPdfExportButton } from '@/components/crm/crm-pdf-export-button';
 import { CRM_DEAL_STAGES, formatCrmMoney } from '@/lib/crm/catalog';
 import { exportCrmPdf } from '@/lib/crm/pdf-export';
 import { getAvailableSaleOrigins, resolveOriginLabel } from '@/lib/crm/sale-origins';
+import {
+  buildCreditReminderWhatsAppUrl,
+  type PendingCreditSaleSummary,
+} from '@/lib/pos-credit-whatsapp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -46,6 +51,9 @@ interface CustomerRow {
   favorite_product: string | null;
   action_type: string;
   notes: string | null;
+  credit_balance_usd?: number;
+  credit_sales_count?: number;
+  pending_credit_sales?: PendingCreditSaleSummary[];
 }
 
 interface AdvisorOption {
@@ -106,10 +114,12 @@ export function CrmCustomersView({
   const base = `/t/${slug}/crm`;
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorOption[]>([]);
+  const [tenantName, setTenantName] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [originFilter, setOriginFilter] = useState('');
   const [lifecycleFilter, setLifecycleFilter] = useState('');
+  const [creditOnly, setCreditOnly] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // Create / Edit modal
@@ -132,6 +142,7 @@ export function CrmCustomersView({
 
   // 360 profile drawer
   const [profile, setProfile] = useState<{
+    tenant_name?: string | null;
     customer: CustomerRow;
     deals: any[];
     tasks: any[];
@@ -139,7 +150,7 @@ export function CrmCustomersView({
     recurring_orders: any[];
     pos_sales: any[];
   } | null>(null);
-  const [profileTab, setProfileTab] = useState<'pedidos' | 'ventas' | 'recurrentes' | 'seguimientos'>('pedidos');
+  const [profileTab, setProfileTab] = useState<'pedidos' | 'creditos' | 'ventas' | 'recurrentes' | 'seguimientos'>('pedidos');
   const [loadingProfile, setLoadingProfile] = useState(false);
 
   const loadCustomers = useCallback(async () => {
@@ -153,6 +164,7 @@ export function CrmCustomersView({
       if (res.ok && data.ok) {
         setCustomers(data.customers ?? []);
         setAdvisors(data.advisors ?? []);
+        if (data.tenant_name) setTenantName(data.tenant_name);
       }
     } finally {
       setLoading(false);
@@ -168,10 +180,25 @@ export function CrmCustomersView({
     [posActive],
   );
 
+  const creditCustomersCount = useMemo(
+    () => customers.filter((c) => Number(c.credit_balance_usd ?? 0) > 0.01).length,
+    [customers],
+  );
+  const totalPendingCreditUsd = useMemo(
+    () => customers.reduce((sum, c) => sum + Number(c.credit_balance_usd ?? 0), 0),
+    [customers],
+  );
+
   const visibleCustomers = useMemo(() => {
-    if (!lifecycleFilter) return customers;
-    return customers.filter((c) => getCustomerLifecycle(c).key === lifecycleFilter);
-  }, [customers, lifecycleFilter]);
+    let list = customers;
+    if (creditOnly) {
+      list = list.filter((c) => Number(c.credit_balance_usd ?? 0) > 0.01);
+    }
+    if (lifecycleFilter) {
+      list = list.filter((c) => getCustomerLifecycle(c).key === lifecycleFilter);
+    }
+    return list;
+  }, [customers, lifecycleFilter, creditOnly]);
 
   function openCreate() {
     setEditingId(null);
@@ -521,6 +548,22 @@ export function CrmCustomersView({
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          onClick={() => setCreditOnly((prev) => !prev)}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+            creditOnly
+              ? 'border-amber-600 bg-amber-100 text-amber-900 shadow-2xs'
+              : 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100'
+          }`}
+          title="Ver solo clientes con crédito pendiente por cobrar"
+        >
+          <CalendarClock className="h-3.5 w-3.5" />
+          <span>
+            Con crédito pendiente ({creditCustomersCount}
+            {totalPendingCreditUsd > 0 ? ` · $${totalPendingCreditUsd.toFixed(2)}` : ''})
+          </span>
+        </button>
       </div>
 
       {/* Tabla */}
@@ -625,6 +668,12 @@ export function CrmCustomersView({
                         <p className="text-[10px] text-slate-500">
                           {c.purchases_count} {c.purchases_count === 1 ? 'compra' : 'compras'}
                         </p>
+                        {Number(c.credit_balance_usd ?? 0) > 0.01 && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                            <CalendarClock className="h-3 w-3" />
+                            Crédito: ${Number(c.credit_balance_usd).toFixed(2)}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         {canManage ? (
@@ -653,6 +702,23 @@ export function CrmCustomersView({
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {Number(c.credit_balance_usd ?? 0) > 0.01 && (c.pending_credit_sales?.length ?? 0) > 0 && (
+                            <a
+                              href={buildCreditReminderWhatsAppUrl({
+                                phone: c.phone,
+                                customerName: c.name,
+                                businessName: tenantName,
+                                sales: c.pending_credit_sales ?? [],
+                              })}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#1EBE5D]"
+                              title="Enviar recordatorio de pago de crédito por WhatsApp"
+                            >
+                              <MessageCircle className="h-3 w-3" />
+                              <span>Cobrar WA</span>
+                            </a>
+                          )}
                           {cleanPhone && (
                             <a
                               href={`https://wa.me/${cleanPhone}`}
@@ -945,11 +1011,46 @@ export function CrmCustomersView({
                   )}
                 </div>
 
+                {/* Alerta de Crédito Pendiente en Ficha 360 */}
+                {Number(profile.customer.credit_balance_usd ?? 0) > 0.01 && (
+                  <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold flex items-center gap-1.5">
+                          <CalendarClock className="h-4 w-4 text-amber-700" />
+                          <span>
+                            Crédito pendiente: ${Number(profile.customer.credit_balance_usd).toFixed(2)} USD
+                          </span>
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-amber-800">
+                          {profile.customer.credit_sales_count ?? 0}{' '}
+                          {(profile.customer.credit_sales_count ?? 0) === 1 ? 'compra con saldo por cobrar' : 'compras con saldo por cobrar'}
+                        </p>
+                      </div>
+                      <a
+                        href={buildCreditReminderWhatsAppUrl({
+                          phone: profile.customer.phone,
+                          customerName: profile.customer.name,
+                          businessName: profile.tenant_name ?? tenantName,
+                          sales: profile.customer.pending_credit_sales ?? [],
+                        })}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-[11px] font-bold text-white hover:bg-[#1EBE5D]"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>Recordar pago por WhatsApp</span>
+                      </a>
+                    </div>
+                  </div>
+                )}
+
                 {/* Pestañas de historial unificado */}
-                <div className="mt-5 flex gap-1 border-b border-slate-200 text-xs">
+                <div className="mt-5 flex flex-wrap gap-1 border-b border-slate-200 text-xs">
                   {(
                     [
                       ['pedidos', `Pedidos (${profile.orders.length})`],
+                      ['creditos', `Créditos (${profile.customer.pending_credit_sales?.length ?? 0})`],
                       ['ventas', `Ventas (${profile.deals.length})`],
                       ['recurrentes', `Automáticos (${profile.recurring_orders.length})`],
                       ['seguimientos', `Seguimiento (${profile.tasks.length})`],
@@ -971,6 +1072,61 @@ export function CrmCustomersView({
                 </div>
 
                 <div className="mt-3 space-y-2 text-xs">
+                  {profileTab === 'creditos' &&
+                    ((profile.customer.pending_credit_sales?.length ?? 0) === 0 ? (
+                      <p className="py-6 text-center text-slate-400">
+                        Este cliente no tiene créditos pendientes por cobrar.
+                      </p>
+                    ) : (
+                      (profile.customer.pending_credit_sales ?? []).map((cs) => (
+                        <div
+                          key={cs.id}
+                          className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-mono font-bold text-slate-900">{cs.sale_number}</p>
+                              <p className="text-[11px] text-slate-600">
+                                Compra: {String(cs.created_at ?? '').slice(0, 10)}
+                                {cs.due_date ? ` · Vence: ${cs.due_date}` : ''}
+                                {cs.terms ? ` · ${cs.terms}` : ''}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-mono font-extrabold text-amber-900">
+                                ${Number(cs.balance_due_usd).toFixed(2)} USD
+                              </p>
+                              <p className="text-[10px] text-slate-500">
+                                de ${Number(cs.total_usd).toFixed(2)} USD
+                              </p>
+                            </div>
+                          </div>
+                          {cs.products.length > 0 && (
+                            <p className="text-[11px] text-slate-700">
+                              <span className="font-semibold">Productos:</span>{' '}
+                              {cs.products.map((p) => `${p.name} x${p.quantity}`).join(', ')}
+                            </p>
+                          )}
+                          <div className="flex justify-end">
+                            <a
+                              href={buildCreditReminderWhatsAppUrl({
+                                phone: profile.customer.phone,
+                                customerName: profile.customer.name,
+                                businessName: profile.tenant_name ?? tenantName,
+                                sales: [cs],
+                              })}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1EBE5D]"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              <span>Enviar recordatorio WhatsApp</span>
+                            </a>
+                          </div>
+                        </div>
+                      ))
+                    ))}
+
                   {profileTab === 'pedidos' &&
                     (profile.orders.length === 0 ? (
                       <p className="py-6 text-center text-slate-400">Sin pedidos registrados.</p>

@@ -55,7 +55,30 @@ export async function GET(
     return NextResponse.json({ error: 'Este cliente pertenece a otro asesor.' }, { status: 403 });
   }
 
-  const [dealsRes, tasksRes, ordersRes, recurringRes, posSalesRes] = await Promise.all([
+  let resolvedPosCustomerId: string | null = customer.pos_customer_id ?? null;
+  if (!resolvedPosCustomerId && (customer.phone || customer.document_number)) {
+    const cleanDigits = String(customer.document_number ?? '').replace(/^[VEJGP]-?/i, '').replace(/[^0-9]/g, '');
+    if (cleanDigits) {
+      const { data: byDoc } = await ctx.service
+        .from('pos_customers')
+        .select('id')
+        .eq('tenant_id', ctx.tenantId)
+        .eq('document_number', cleanDigits)
+        .maybeSingle();
+      if (byDoc?.id) resolvedPosCustomerId = byDoc.id;
+    }
+    if (!resolvedPosCustomerId && customer.phone) {
+      const { data: byPhone } = await ctx.service
+        .from('pos_customers')
+        .select('id')
+        .eq('tenant_id', ctx.tenantId)
+        .eq('phone', String(customer.phone).trim())
+        .maybeSingle();
+      if (byPhone?.id) resolvedPosCustomerId = byPhone.id;
+    }
+  }
+
+  const [dealsRes, tasksRes, ordersRes, recurringRes, posSalesRes, tenantRes] = await Promise.all([
     ctx.service
       .from('crm_deals')
       .select('id, title, value, stage, channel, created_at')
@@ -84,29 +107,66 @@ export async function GET(
       .eq('customer_id', customer.id)
       .order('next_execution_date', { ascending: true })
       .limit(20),
-    customer.pos_customer_id
+    resolvedPosCustomerId
       ? ctx.service
           .from('pos_sales')
-          .select('id, sale_number, commercial_status, payment_status, total_usd, total_ves, created_at')
+          .select(
+            'id, sale_number, commercial_status, payment_status, total_usd, total_ves, paid_total_usd, balance_due_usd, notes, metadata, created_at, confirmed_at, pos_sale_lines(name_snapshot, quantity)',
+          )
           .eq('tenant_id', ctx.tenantId)
-          .eq('customer_id', customer.pos_customer_id)
+          .eq('customer_id', resolvedPosCustomerId)
           .order('created_at', { ascending: false })
           .limit(30)
       : Promise.resolve({ data: [] as any[] }),
+    ctx.service.from('tenants').select('commercial_name').eq('id', ctx.tenantId).maybeSingle(),
   ]);
+
+  const posSales = posSalesRes.data ?? [];
+  const pendingCreditSales = posSales
+    .filter(
+      (s: any) =>
+        s.commercial_status !== 'anulada' &&
+        s.commercial_status !== 'devuelta' &&
+        Number(s.balance_due_usd ?? 0) > 0.01,
+    )
+    .map((s: any) => {
+      const meta = (s.metadata ?? {}) as Record<string, any>;
+      return {
+        id: s.id,
+        sale_number: s.sale_number,
+        balance_due_usd: Math.round(Number(s.balance_due_usd ?? 0) * 100) / 100,
+        total_usd: Math.round(Number(s.total_usd ?? 0) * 100) / 100,
+        created_at: s.confirmed_at || s.created_at,
+        due_date: meta.credit?.due_date ?? null,
+        terms: meta.credit?.terms ?? null,
+        products: Array.isArray(s.pos_sale_lines)
+          ? s.pos_sale_lines.map((l: any) => ({
+              name: String(l.name_snapshot ?? 'Producto'),
+              quantity: Number(l.quantity ?? 1),
+            }))
+          : [],
+      };
+    });
+  const creditBalanceUsd = Math.round(
+    pendingCreditSales.reduce((sum: number, s: any) => sum + Number(s.balance_due_usd || 0), 0) * 100,
+  ) / 100;
 
   return NextResponse.json({
     ok: true,
+    tenant_name: tenantRes.data?.commercial_name ?? null,
     customer: {
       ...customer,
       purchases_count: Number(customer.purchases_count ?? 0),
       total_spent: Number(customer.total_spent ?? 0),
+      credit_balance_usd: creditBalanceUsd,
+      credit_sales_count: pendingCreditSales.length,
+      pending_credit_sales: pendingCreditSales,
     },
     deals: dealsRes.data ?? [],
     tasks: tasksRes.data ?? [],
     orders: ordersRes.data ?? [],
     recurring_orders: recurringRes.data ?? [],
-    pos_sales: posSalesRes.data ?? [],
+    pos_sales: posSales,
   });
 }
 

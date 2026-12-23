@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useState } from 'react';
-import { CheckCircle2, FileText, ArrowRight, RefreshCw, Send, Tag, Wallet, UserCheck } from 'lucide-react';
+import { CheckCircle2, FileText, ArrowRight, RefreshCw, Send, Tag, Wallet, UserCheck, CalendarClock, MessageCircle } from 'lucide-react';
 import { usePos } from './pos-context';
+import { buildCreditReminderWhatsAppUrl } from '@/lib/pos-credit-whatsapp';
 
 export function PosView11ConfirmedSale() {
-  const { lastConfirmedSale, navigateTo, showNotification, isFuncActive, activeUser, activeTenantSlug } = usePos();
+  const { lastConfirmedSale, navigateTo, showNotification, isFuncActive, activeUser, activeTenantSlug, tenantName } = usePos();
   const [replayNotice, setReplayNotice] = useState<string | null>(null);
 
   if (!lastConfirmedSale) {
@@ -193,6 +194,21 @@ export function PosView11ConfirmedSale() {
             </div>
           )}
 
+          {lastConfirmedSale.balance_due_usd > 0 && (
+            <div className="flex justify-between items-center rounded-xl border border-[#F59E0B] bg-[#FFFBEB] px-3 py-2 text-[#92400E]">
+              <span className="flex items-center gap-1.5 font-bold">
+                <CalendarClock className="h-3.5 w-3.5" />
+                <span>
+                  Saldo a crédito (CxC)
+                  {lastConfirmedSale.credit_due_date ? ` · Vence ${lastConfirmedSale.credit_due_date}` : ''}
+                </span>
+              </span>
+              <span className="font-black">
+                ${lastConfirmedSale.balance_due_usd.toFixed(2)} USD
+              </span>
+            </div>
+          )}
+
           <div className="flex justify-between items-baseline pt-2 border-t border-[#DCE3DF]">
             <span className="font-bold text-[#111827]">Total liquidado</span>
             <div className="text-right">
@@ -215,6 +231,37 @@ export function PosView11ConfirmedSale() {
 
         {/* Botones de Acción */}
         <div className="mt-6 space-y-2.5">
+          {lastConfirmedSale.balance_due_usd > 0 && (
+            <a
+              href={buildCreditReminderWhatsAppUrl({
+                phone: lastConfirmedSale.customer?.phone,
+                customerName: lastConfirmedSale.customer?.legal_name || 'Cliente',
+                businessName: tenantName,
+                sales: [
+                  {
+                    id: lastConfirmedSale.id,
+                    sale_number: lastConfirmedSale.sale_number,
+                    balance_due_usd: Number(lastConfirmedSale.balance_due_usd),
+                    total_usd: Number(lastConfirmedSale.total_usd),
+                    created_at: lastConfirmedSale.confirmed_at || lastConfirmedSale.created_at,
+                    due_date: lastConfirmedSale.credit_due_date ?? null,
+                    terms: lastConfirmedSale.credit_terms ?? null,
+                    products: (lastConfirmedSale.lines ?? []).map((l) => ({
+                      name: l.name_snapshot,
+                      quantity: Number(l.quantity || 1),
+                    })),
+                  },
+                ],
+              })}
+              target="_blank"
+              rel="noreferrer"
+              className="w-full flex items-center justify-center gap-2 rounded-2xl border border-[#F59E0B] bg-[#FEF3C7] py-3 text-xs font-bold text-[#92400E] shadow-xs hover:bg-[#FDE68A] transition"
+            >
+              <MessageCircle className="h-4 w-4" />
+              <span>Enviar recordatorio de crédito por WhatsApp</span>
+            </a>
+          )}
+
           {isFuncActive('pos_whatsapp_receipt') && (
             <button
               type="button"

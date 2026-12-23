@@ -14,6 +14,7 @@ import {
   UserCheck,
   Percent,
   Boxes,
+  CalendarClock,
 } from 'lucide-react';
 import { usePos } from './pos-context';
 import { VE_BANKS } from '@/lib/pos-pago-movil';
@@ -118,7 +119,20 @@ export function PosView06Checkout() {
     providerStatus: 'registrado' | 'pendiente_verificacion' | 'verificado';
   }>>([]);
 
-  const [activeTab, setActiveTab] = useState<'efectivo' | 'pago_movil' | 'tarjeta' | 'cashea'>('efectivo');
+  const [activeTab, setActiveTab] = useState<'efectivo' | 'pago_movil' | 'tarjeta' | 'cashea' | 'credito'>('efectivo');
+
+  // Crédito asignado explícitamente por el cajero (método de pago a crédito)
+  const defaultDueIso = (days: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const [creditAllocation, setCreditAllocation] = useState<{
+    amountUsd: number;
+    terms: string;
+    dueDate: string;
+    notes: string;
+  } | null>(null);
 
   // Total de la Venta
   const totalUsd = cart.reduce((sum, item) => sum + item.lineTotalUsd, 0);
@@ -145,6 +159,10 @@ export function PosView06Checkout() {
 
   const balanceDueUsd = Math.max(0, Number((rawPendingUsd - walletUsedUsd).toFixed(2)));
   const balanceDueVes = Math.max(0, Number((balanceDueUsd * exchangeRate).toFixed(2)));
+  const effectiveCreditUsd = creditAllocation ? Math.min(creditAllocation.amountUsd, balanceDueUsd) : 0;
+  const effectiveCreditVes = Number((effectiveCreditUsd * exchangeRate).toFixed(2));
+  const uncoveredDueUsd = Math.max(0, Number((balanceDueUsd - effectiveCreditUsd).toFixed(2)));
+  const uncoveredDueVes = Math.max(0, Number((uncoveredDueUsd * exchangeRate).toFixed(2)));
 
   // Inputs Efectivo
   const [cashCurrency, setCashCurrency] = useState<'USD' | 'VES'>('USD');
@@ -184,11 +202,63 @@ export function PosView06Checkout() {
   const [casheaIntent, setCasheaIntent] = useState<any | null>(null);
   const [generatingCashea, setGeneratingCashea] = useState(false);
 
-  // Inputs Venta a Crédito / Abono Parcial (CxC)
-  const [allowCreditSale, setAllowCreditSale] = useState(false);
+  // Inputs Venta a Crédito (CxC)
+  const [creditAmountInput, setCreditAmountInput] = useState<string>(balanceDueUsd.toFixed(2));
   const [creditTerms, setCreditTerms] = useState('Crédito a 15 días');
-  const [creditDueDate, setCreditDueDate] = useState('2026-11-20');
+  const [creditDueDate, setCreditDueDate] = useState(() => defaultDueIso(15));
   const [creditNotes, setCreditNotes] = useState('');
+
+  useEffect(() => {
+    setCashReceived(cashCurrency === 'USD' ? uncoveredDueUsd.toFixed(2) : uncoveredDueVes.toFixed(2));
+    setPmAmountVes(uncoveredDueVes.toFixed(2));
+    setCardAmountVes(uncoveredDueVes.toFixed(2));
+    setCasheaAmountUsd(uncoveredDueUsd.toFixed(2));
+    setCasheaMerchantAmountUsd((uncoveredDueUsd * 0.95).toFixed(2));
+    if (!creditAllocation) {
+      setCreditAmountInput(balanceDueUsd.toFixed(2));
+    }
+  }, [uncoveredDueUsd, uncoveredDueVes, balanceDueUsd, cashCurrency, creditAllocation]);
+
+  const handleAddCredit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCustomer || selectedCustomer.customer_tier === 'consumidor_final') {
+      showNotification(
+        'Cliente requerido para crédito',
+        'Selecciona o registra un cliente con Cédula/RIF antes de asignar un monto a crédito.',
+        'critical',
+      );
+      return;
+    }
+    const amt = parseFloat(creditAmountInput);
+    if (isNaN(amt) || amt <= 0) {
+      showNotification('Monto inválido', 'Ingresa un monto a crédito mayor a $0.00 USD.', 'critical');
+      return;
+    }
+    if (amt > balanceDueUsd + 0.01) {
+      showNotification(
+        'Monto excede el saldo',
+        `El monto a crédito no puede superar el saldo pendiente actual ($${balanceDueUsd.toFixed(2)} USD).`,
+        'alert',
+      );
+      return;
+    }
+    const clamped = Number(Math.min(amt, balanceDueUsd).toFixed(2));
+    setCreditAllocation({
+      amountUsd: clamped,
+      terms: creditTerms,
+      dueDate: creditDueDate,
+      notes: creditNotes.trim(),
+    });
+    showNotification(
+      'Crédito asignado',
+      `$${clamped.toFixed(2)} USD registrados a crédito para ${selectedCustomer.legal_name}.${
+        balanceDueUsd - clamped > 0.05
+          ? ` Falta cubrir $${(balanceDueUsd - clamped).toFixed(2)} USD con otro método.`
+          : ''
+      }`,
+      'success',
+    );
+  };
 
   const handleGenerateCasheaIntent = async () => {
     if (!isOnline) {
@@ -243,13 +313,15 @@ export function PosView06Checkout() {
     let change = 0;
 
     if (cashCurrency === 'USD') {
-      applied = Math.min(received, balanceDueUsd);
+      const targetUsd = uncoveredDueUsd > 0 ? uncoveredDueUsd : balanceDueUsd;
+      applied = Math.min(received, targetUsd);
       const excess = received - applied;
       if (excess > 0) {
         change = cashChangeCurrency === 'USD' ? excess : excess * exchangeRate;
       }
     } else {
-      applied = Math.min(received, balanceDueVes);
+      const targetVes = uncoveredDueVes > 0 ? uncoveredDueVes : balanceDueVes;
+      applied = Math.min(received, targetVes);
       const excess = received - applied;
       if (excess > 0) {
         change = cashChangeCurrency === 'VES' ? excess : excess / exchangeRate;
@@ -398,16 +470,16 @@ export function PosView06Checkout() {
       if (!selectedCustomer || selectedCustomer.customer_tier === 'consumidor_final') {
         showNotification(
           'Cliente Requerido para Crédito / CxC',
-          `Resta un saldo de $${balanceDueUsd.toFixed(2)} USD. Las ventas a crédito o con abono parcial requieren un cliente registrado con RIF/Cédula (no Consumidor Final) para imputar la cuenta por cobrar.`,
+          `Resta un saldo de $${balanceDueUsd.toFixed(2)} USD. Las ventas a crédito requieren un cliente registrado con RIF/Cédula (no Consumidor Final) para imputar la cuenta por cobrar.`,
           'critical',
         );
         return;
       }
 
-      if (!allowCreditSale) {
+      if (uncoveredDueUsd > 0.05) {
         showNotification(
-          'Saldo pendiente sin autorizar',
-          `Resta un saldo de $${balanceDueUsd.toFixed(2)} USD. Active la casilla "Habilitar crédito para esta venta" para confirmar la operación con abono parcial.`,
+          'Saldo pendiente por cubrir',
+          `Falta cubrir $${uncoveredDueUsd.toFixed(2)} USD. Registra un pago o establece el monto a crédito en la pestaña "Crédito".`,
           'alert',
         );
         return;
@@ -417,8 +489,9 @@ export function PosView06Checkout() {
     const idempotencyKey = ensureDraftSaleKey();
     const correlationId = `corr-${Date.now()}`;
 
-    const creditNoteSegment = allowCreditSale && balanceDueUsd > 0.05
-      ? `[VENTA A CRÉDITO / CxC]: Plazo: ${creditTerms} (Vence: ${creditDueDate}). Saldo pendiente: $${balanceDueUsd.toFixed(2)} USD (~${balanceDueVes.toFixed(2)} VES). ${creditNotes}`
+    const activeCredit = creditAllocation && effectiveCreditUsd > 0.05 ? creditAllocation : null;
+    const creditNoteSegment = activeCredit
+      ? `[VENTA A CRÉDITO / CxC]: Plazo: ${activeCredit.terms}${activeCredit.dueDate ? ` (Vence: ${activeCredit.dueDate})` : ''}. Monto a crédito: $${effectiveCreditUsd.toFixed(2)} USD (~${effectiveCreditVes.toFixed(2)} VES). ${activeCredit.notes}`
       : '';
 
     const finalNotes = [cartNotes, creditNoteSegment].filter(Boolean).join(' | ');
@@ -483,6 +556,9 @@ export function PosView06Checkout() {
       wallet_used_usd: isFuncActive('pos_digital_wallet') && useCustomerWallet ? walletUsedUsd : undefined,
       send_to_dispatch: willDispatch,
       dispatch_station: willDispatch ? dispatchStation : undefined,
+      credit_terms: activeCredit?.terms ?? undefined,
+      credit_due_date: activeCredit?.dueDate || undefined,
+      credit_notes: activeCredit?.notes || undefined,
     };
 
     let confirmedSale: PosSale | null = null;
@@ -583,6 +659,9 @@ export function PosView06Checkout() {
         wallet_used_usd: isFuncActive('pos_digital_wallet') && useCustomerWallet ? walletUsedUsd : 0,
         wallet_change_deposited_usd:
           isFuncActive('pos_digital_wallet') && depositChangeToWallet ? totalChangeUsd : 0,
+        credit_terms: activeCredit?.terms ?? null,
+        credit_due_date: activeCredit?.dueDate || null,
+        credit_notes: activeCredit?.notes || null,
         lines: salePayload.lines.map((l, idx) => ({
           id: `off-line-${tempSaleId}-${idx}`,
           tenant_id: activeBranch.tenant_id,
@@ -659,6 +738,7 @@ export function PosView06Checkout() {
 
     setLastConfirmedSale(confirmedSale);
     setSendToDispatch(false);
+    setCreditAllocation(null);
     clearCart();
     if (!isProvisional) {
       reloadProducts().catch(() => {});
@@ -717,12 +797,26 @@ export function PosView06Checkout() {
           </div>
 
           <div
-            className={`rounded-2xl border p-4 ${balanceDueUsd > 0 ? 'border-[#FDE68A] bg-[#FEF3C7]' : 'border-[#86EFAC] bg-[#DCFCE7]'
+            className={`rounded-2xl border p-4 ${uncoveredDueUsd > 0.05
+              ? 'border-[#FDE68A] bg-[#FEF3C7]'
+              : effectiveCreditUsd > 0.05
+                ? 'border-[#F59E0B] bg-[#FFFBEB]'
+                : 'border-[#86EFAC] bg-[#DCFCE7]'
               }`}
           >
-            <span className="text-[10px] font-bold uppercase text-[#92400E]">Pendiente</span>
-            <p className="mt-1 text-lg font-black text-[#92400E]">${balanceDueUsd.toFixed(2)} USD</p>
-            <p className="text-[10px] text-[#92400E]">{balanceDueVes.toLocaleString('es-VE')} VES</p>
+            <span className="text-[10px] font-bold uppercase text-[#92400E]">
+              {effectiveCreditUsd > 0.05 ? 'A crédito (CxC)' : 'Pendiente'}
+            </span>
+            <p className="mt-1 text-lg font-black text-[#92400E]">
+              ${(effectiveCreditUsd > 0.05 ? effectiveCreditUsd : uncoveredDueUsd).toFixed(2)} USD
+            </p>
+            <p className="text-[10px] text-[#92400E]">
+              {effectiveCreditUsd > 0.05
+                ? uncoveredDueUsd > 0.05
+                  ? `Falta cubrir: $${uncoveredDueUsd.toFixed(2)} USD`
+                  : `${effectiveCreditVes.toLocaleString('es-VE')} VES · Cubierto`
+                : `${uncoveredDueVes.toLocaleString('es-VE')} VES`}
+            </p>
           </div>
 
           <div className="rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-4">
@@ -846,85 +940,6 @@ export function PosView06Checkout() {
           </div>
         )}
 
-        {/* Sección Venta a Crédito / Abono Parcial (DOCX §6 / §15 / CxC) */}
-        {balanceDueUsd > 0.05 && isFuncActive('pos_credit_sales') && (
-          <div className="mt-4 rounded-3xl border border-[#FDE68A] bg-[#FEF3C7]/90 p-5 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-[#92400E]">Modalidad de Venta a Crédito / Abono Parcial</span>
-                  <span className="rounded-full bg-[#B45309] px-2.5 py-0.5 text-[10px] font-bold text-white">
-                    CxC ${balanceDueUsd.toFixed(2)} USD
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[#92400E]">
-                  {selectedCustomer && selectedCustomer.customer_tier !== 'consumidor_final'
-                    ? `Cliente imputable en cuentas por cobrar: ${selectedCustomer.legal_name} (${selectedCustomer.document_type}-${selectedCustomer.document_number}).`
-                    : '⚠️ Las ventas a crédito o con saldo pendiente requieren un cliente registrado (con Cédula/RIF y dirección fiscal) para registrar la cuenta por cobrar (CxC).'}
-                </p>
-              </div>
-
-              {selectedCustomer && selectedCustomer.customer_tier !== 'consumidor_final' ? (
-                <label className="flex items-center gap-2 cursor-pointer rounded-2xl bg-white border border-[#DCE3DF] px-4 py-2.5 text-xs font-bold text-[#111827] shadow-xs hover:border-[#1E6B4E]">
-                  <input
-                    type="checkbox"
-                    checked={allowCreditSale}
-                    onChange={(e) => setAllowCreditSale(e.target.checked)}
-                    className="h-4 w-4 rounded accent-[#1E6B4E]"
-                  />
-                  <span>Habilitar crédito para esta venta</span>
-                </label>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => navigateTo('POS-05')}
-                  className="rounded-2xl bg-[#144D37] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#1E6B4E]"
-                >
-                  Asignar Cliente Registrado
-                </button>
-              )}
-            </div>
-
-            {allowCreditSale && selectedCustomer && selectedCustomer.customer_tier !== 'consumidor_final' && (
-              <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#FDE68A] pt-3 text-xs sm:grid-cols-3">
-                <div>
-                  <label className="block text-[10px] font-bold text-[#92400E]">Términos / Plazo de pago</label>
-                  <select
-                    value={creditTerms}
-                    onChange={(e) => setCreditTerms(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#DCE3DF] bg-white p-2 text-xs font-semibold"
-                  >
-                    <option value="Crédito a 7 días">Crédito a 7 días</option>
-                    <option value="Crédito a 15 días">Crédito a 15 días</option>
-                    <option value="Crédito a 30 días">Crédito a 30 días</option>
-                    <option value="Contra entrega">Contra entrega / Por cobrar</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-[#92400E]">Fecha límite de cobro</label>
-                  <input
-                    type="date"
-                    value={creditDueDate}
-                    onChange={(e) => setCreditDueDate(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#DCE3DF] bg-white p-2 text-xs font-semibold"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-[#92400E]">Observaciones de crédito</label>
-                  <input
-                    type="text"
-                    placeholder="Ej: Acordado con gerencia"
-                    value={creditNotes}
-                    onChange={(e) => setCreditNotes(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#DCE3DF] bg-white p-2 text-xs font-semibold"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Grid: Formularios de Pago y Desglose */}
@@ -933,7 +948,7 @@ export function PosView06Checkout() {
         <div className="space-y-4 lg:col-span-7">
           <div className="rounded-3xl border border-[#DCE3DF] bg-white p-6 shadow-sm">
             {/* Pestañas Redondeadas de Métodos */}
-            <div className="flex gap-2 border-b border-[#E5E9E7] pb-3 text-xs">
+            <div className="flex flex-wrap gap-2 border-b border-[#E5E9E7] pb-3 text-xs">
               <button
                 type="button"
                 onClick={() => setActiveTab('efectivo')}
@@ -979,6 +994,23 @@ export function PosView06Checkout() {
                 >
                   <CasheaIcon className="h-4 w-4 shrink-0" />
                   <span>Cashea</span>
+                </button>
+              )}
+              {isFuncActive('pos_credit_sales') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('credito');
+                    setCreditAmountInput((creditAllocation ? creditAllocation.amountUsd : balanceDueUsd).toFixed(2));
+                  }}
+                  className={`flex items-center gap-1.5 rounded-full px-4 py-2 font-bold transition ${
+                    activeTab === 'credito'
+                      ? 'bg-[#B45309] text-white shadow-xs'
+                      : 'bg-[#FEF3C7] text-[#92400E] hover:bg-[#FDE68A]'
+                  }`}
+                >
+                  <CalendarClock className="h-4 w-4" />
+                  <span>Crédito</span>
                 </button>
               )}
             </div>
@@ -1436,6 +1468,143 @@ export function PosView06Checkout() {
                 )}
               </div>
             )}
+
+            {/* Panel: Crédito (CxC con monto configurable) */}
+            {activeTab === 'credito' && isFuncActive('pos_credit_sales') && (
+              <div className="mt-5 space-y-4">
+                {!selectedCustomer || selectedCustomer.customer_tier === 'consumidor_final' ? (
+                  <div className="rounded-2xl border border-[#FDE68A] bg-[#FEF3C7] p-5 text-xs text-[#92400E] space-y-3">
+                    <p className="font-bold">Cliente registrado requerido para pago a crédito</p>
+                    <p>
+                      Para asignar un monto a crédito y llevar seguimiento de cuentas por cobrar (CxC), debes seleccionar un cliente registrado con Cédula/RIF y teléfono.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('POS-05')}
+                      className="rounded-xl bg-[#92400E] px-4 py-2.5 text-xs font-bold text-white hover:opacity-90"
+                    >
+                      Asignar Cliente Registrado
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleAddCredit} className="space-y-4">
+                    <div className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]">
+                      <p className="font-bold">
+                        Cuenta por cobrar para: {selectedCustomer.legal_name} ({selectedCustomer.document_type}-{selectedCustomer.document_number})
+                      </p>
+                      <p className="mt-0.5 text-[11px]">
+                        Teléfono WhatsApp: <strong>{selectedCustomer.phone || 'Sin teléfono registrado'}</strong> · Saldo disponible para crédito: <strong>${balanceDueUsd.toFixed(2)} USD</strong>
+                      </p>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-bold uppercase tracking-wider text-[#111827]">
+                          Monto a crédito de esta compra (USD)
+                        </label>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setCreditAmountInput((balanceDueUsd / 2).toFixed(2))}
+                            className="rounded-lg border border-[#DCE3DF] bg-[#F6F5F0] px-2 py-0.5 text-[10px] font-bold text-[#52635A] hover:bg-[#DCE3DF]"
+                          >
+                            50%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCreditAmountInput(balanceDueUsd.toFixed(2))}
+                            className="rounded-lg border border-[#F59E0B] bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E] hover:bg-[#FDE68A]"
+                          >
+                            100% (${balanceDueUsd.toFixed(2)})
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max={balanceDueUsd}
+                        required
+                        value={creditAmountInput}
+                        onChange={(e) => setCreditAmountInput(e.target.value)}
+                        className="mt-1.5 w-full rounded-2xl border border-[#F59E0B] bg-white p-3 text-sm font-black text-[#111827] outline-none"
+                      />
+                      <p className="mt-1 text-[11px] text-[#52635A]">
+                        Equivalente: Bs.{' '}
+                        {((parseFloat(creditAmountInput) || 0) * exchangeRate).toLocaleString('es-VE', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{' '}
+                        VES
+                        {balanceDueUsd - (parseFloat(creditAmountInput) || 0) > 0.05 && (
+                          <span className="ml-2 font-semibold text-[#1E6B4E]">
+                            · Restante a pagar en caja: $
+                            {Math.max(0, balanceDueUsd - (parseFloat(creditAmountInput) || 0)).toFixed(2)} USD
+                          </span>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-[#52635A]">
+                          Plazo / Términos de pago
+                        </label>
+                        <select
+                          value={creditTerms}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCreditTerms(val);
+                            if (val.includes('7')) setCreditDueDate(defaultDueIso(7));
+                            else if (val.includes('15')) setCreditDueDate(defaultDueIso(15));
+                            else if (val.includes('30')) setCreditDueDate(defaultDueIso(30));
+                          }}
+                          className="mt-1 w-full rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-2.5 text-xs font-semibold text-[#111827]"
+                        >
+                          <option value="Crédito a 7 días">Crédito a 7 días</option>
+                          <option value="Crédito a 15 días">Crédito a 15 días</option>
+                          <option value="Crédito a 30 días">Crédito a 30 días</option>
+                          <option value="Contra entrega">Contra entrega / Por cobrar</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-[#52635A]">
+                          Fecha límite de cobro
+                        </label>
+                        <input
+                          type="date"
+                          value={creditDueDate}
+                          onChange={(e) => setCreditDueDate(e.target.value)}
+                          className="mt-1 w-full rounded-2xl border border-[#DCE3DF] bg-white p-2.5 text-xs font-semibold text-[#111827]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-[#52635A]">
+                        Observaciones del crédito (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej: Pago el viernes en quincena"
+                        value={creditNotes}
+                        onChange={(e) => setCreditNotes(e.target.value)}
+                        className="mt-1 w-full rounded-2xl border border-[#DCE3DF] bg-white p-2.5 text-xs text-[#111827]"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={balanceDueUsd <= 0.05}
+                      className="w-full rounded-2xl bg-[#B45309] py-3.5 text-xs font-bold uppercase tracking-wider text-white shadow-sm hover:bg-[#92400E] disabled:opacity-50"
+                    >
+                      {creditAllocation ? 'Actualizar monto a crédito' : 'Registrar monto a crédito'}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1447,12 +1616,13 @@ export function PosView06Checkout() {
             </h2>
 
             <div className="mt-4 space-y-2.5">
-              {appliedPayments.length === 0 ? (
+              {appliedPayments.length === 0 && !(creditAllocation && effectiveCreditUsd > 0.05) ? (
                 <div className="rounded-2xl border border-dashed border-[#DCE3DF] p-6 text-center text-xs text-[#52635A]">
-                  Aún no se han incorporado pagos a esta venta.
+                  Aún no se han incorporado pagos ni montos a crédito a esta venta.
                 </div>
               ) : (
-                appliedPayments.map((p, idx) => (
+                <>
+                {appliedPayments.map((p, idx) => (
                   <div key={idx} className="flex items-center justify-between rounded-2xl border border-[#E5E9E7] bg-[#F6F5F0] p-3.5 text-xs shadow-2xs">
                     <div>
                       <div className="flex items-center gap-1.5">
@@ -1489,7 +1659,45 @@ export function PosView06Checkout() {
                       </button>
                     </div>
                   </div>
-                ))
+                ))}
+
+                {creditAllocation && effectiveCreditUsd > 0.05 && (
+                  <div className="flex items-center justify-between rounded-2xl border border-[#F59E0B] bg-[#FFFBEB] p-3.5 text-xs shadow-2xs">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold uppercase text-[#92400E]">CRÉDITO</span>
+                        <span className="rounded-full bg-[#FEF3C7] border border-[#F59E0B] px-2 py-0.5 text-[9px] font-bold uppercase text-[#92400E]">
+                          POR COBRAR (CxC)
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#92400E]">
+                        {creditAllocation.terms}
+                        {creditAllocation.dueDate ? ` · Vence: ${creditAllocation.dueDate}` : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <span className="font-extrabold text-[#92400E]">
+                          ${effectiveCreditUsd.toFixed(2)} USD
+                        </span>
+                        <p className="text-[10px] font-semibold text-[#B45309]">
+                          Bs. {effectiveCreditVes.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setCreditAllocation(null)}
+                        className="p-1 text-[#92400E] hover:text-[#B91C1C]"
+                        title="Quitar monto a crédito"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                </>
               )}
             </div>
 

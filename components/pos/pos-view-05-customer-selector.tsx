@@ -1,17 +1,48 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Search, UserPlus, CheckCircle2, ArrowLeft, X, Edit2, ShieldCheck, AlertCircle, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Search, UserPlus, CheckCircle2, ArrowLeft, X, Edit2, ShieldCheck, AlertCircle, RefreshCw, MessageCircle, CalendarClock } from 'lucide-react';
 import { usePos } from './pos-context';
+import { buildCreditReminderWhatsAppUrl, type PendingCreditSaleSummary } from '@/lib/pos-credit-whatsapp';
 import type { PosCustomer } from '@/lib/types';
 
 export function PosView05CustomerSelector() {
-  const { customers, sales, selectedCustomer, setSelectedCustomer, navigateTo, showNotification, addCustomer, activeTenantSlug, isOnline } = usePos();
+  const { customers, sales, selectedCustomer, setSelectedCustomer, navigateTo, showNotification, addCustomer, activeTenantSlug, tenantName, isOnline } = usePos();
 
   const [query, setQuery] = useState('');
+  const [onlyWithCredit, setOnlyWithCredit] = useState(false);
   const [activeCust, setActiveCust] = useState<PosCustomer | undefined>(selectedCustomer ?? customers[0]);
   const [remoteResults, setRemoteResults] = useState<PosCustomer[]>([]);
   const [isSearchingRemote, setIsSearchingRemote] = useState(false);
+
+  const pendingCreditsByCustomer = useMemo(() => {
+    const map = new Map<string, { totalUsd: number; sales: PendingCreditSaleSummary[] }>();
+    for (const s of sales) {
+      if (!s.customer_id) continue;
+      if (s.commercial_status === 'anulada' || s.commercial_status === 'devuelta') continue;
+      const due = Number(s.balance_due_usd || 0);
+      if (due <= 0.01) continue;
+      const entry = map.get(s.customer_id) ?? { totalUsd: 0, sales: [] };
+      entry.totalUsd = Number((entry.totalUsd + due).toFixed(2));
+      entry.sales.push({
+        id: s.id,
+        sale_number: s.sale_number,
+        balance_due_usd: due,
+        total_usd: Number(s.total_usd || 0),
+        created_at: s.confirmed_at || s.created_at,
+        due_date: s.credit_due_date ?? null,
+        terms: s.credit_terms ?? null,
+        products: (s.lines ?? []).map((l) => ({ name: l.name_snapshot, quantity: Number(l.quantity || 1) })),
+      });
+      map.set(s.customer_id, entry);
+    }
+    return map;
+  }, [sales]);
+
+  const customersWithCreditCount = useMemo(
+    () => customers.filter((c) => (pendingCreditsByCustomer.get(c.id)?.totalUsd ?? 0) > 0).length,
+    [customers, pendingCreditsByCustomer],
+  );
 
   const resolvedActiveCust =
     (activeCust
@@ -105,13 +136,19 @@ export function PosView05CustomerSelector() {
     return { valid: true, formatted: `${type}-${raw}` };
   };
 
-  const filtered = customers.filter(
-    (c) =>
-      c.legal_name.toLowerCase().includes(query.toLowerCase()) ||
+  const filtered = customers.filter((c) => {
+    if (onlyWithCredit && (pendingCreditsByCustomer.get(c.id)?.totalUsd ?? 0) <= 0) return false;
+    if (!query.trim()) return true;
+    const q = query.toLowerCase();
+    return (
+      c.legal_name.toLowerCase().includes(q) ||
       c.document_number.includes(query) ||
       (c.phone && c.phone.includes(query)) ||
-      (c.email && c.email.toLowerCase().includes(query.toLowerCase())),
-  );
+      (c.email && c.email.toLowerCase().includes(q))
+    );
+  });
+
+  const activeCustCredit = resolvedActiveCust ? pendingCreditsByCustomer.get(resolvedActiveCust.id) ?? null : null;
 
   useEffect(() => {
     if (!isOnline || !query.trim() || filtered.length > 0) {
@@ -217,19 +254,34 @@ export function PosView05CustomerSelector() {
           </button>
         </div>
 
-        {/* Buscador Redondeado */}
-        <div className="mt-4 flex items-center gap-2 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-2.5 shadow-xs">
-          <Search className="ml-2 h-4 w-4 text-[#52635A]" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar por nombre, cédula, teléfono o email..."
-            className="w-full bg-transparent p-1 text-xs text-[#111827] outline-none placeholder:text-[#52635A]"
-          />
-          {isSearchingRemote && (
-            <RefreshCw className="h-4 w-4 animate-spin text-[#1E6B4E]" />
-          )}
+        {/* Buscador y filtro de créditos */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="flex flex-1 min-w-[220px] items-center gap-2 rounded-2xl border border-[#DCE3DF] bg-[#F6F5F0] p-2.5 shadow-xs">
+            <Search className="ml-2 h-4 w-4 text-[#52635A]" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar por nombre, cédula, teléfono o email..."
+              className="w-full bg-transparent p-1 text-xs text-[#111827] outline-none placeholder:text-[#52635A]"
+            />
+            {isSearchingRemote && (
+              <RefreshCw className="h-4 w-4 animate-spin text-[#1E6B4E]" />
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setOnlyWithCredit((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-2xl border px-3.5 py-2.5 text-xs font-bold transition ${
+              onlyWithCredit
+                ? 'border-[#B45309] bg-[#FEF3C7] text-[#92400E] shadow-xs'
+                : 'border-[#DCE3DF] bg-white text-[#52635A] hover:bg-[#F6F5F0]'
+            }`}
+          >
+            <CalendarClock className="h-4 w-4" />
+            <span>Crédito pendiente ({customersWithCreditCount})</span>
+          </button>
         </div>
 
         {/* Contenido en Dos Columnas como el Mockup del PDF */}
@@ -248,6 +300,7 @@ export function PosView05CustomerSelector() {
                 <tbody className="divide-y divide-[#E5E9E7]">
                   {displayList.map((c) => {
                     const isSelected = resolvedActiveCust?.id === c.id;
+                    const custCredit = pendingCreditsByCustomer.get(c.id);
                     return (
                       <tr
                         key={c.id}
@@ -270,20 +323,27 @@ export function PosView05CustomerSelector() {
                         </td>
                         <td className="p-3 text-[#52635A]">{c.phone ?? 'N/D'}</td>
                         <td className="p-3">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${c.customer_tier === 'frecuente'
-                                ? 'bg-[#DCFCE7] text-[#14532D]'
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${c.customer_tier === 'frecuente'
+                                  ? 'bg-[#DCFCE7] text-[#14532D]'
+                                  : c.customer_tier === 'nuevo'
+                                    ? 'bg-[#FEF3C7] text-[#92400E]'
+                                    : 'bg-[#F6F5F0] text-[#52635A]'
+                                }`}
+                            >
+                              {c.customer_tier === 'frecuente'
+                                ? 'Frecuente'
                                 : c.customer_tier === 'nuevo'
-                                  ? 'bg-[#FEF3C7] text-[#92400E]'
-                                  : 'bg-[#F6F5F0] text-[#52635A]'
-                              }`}
-                          >
-                            {c.customer_tier === 'frecuente'
-                              ? 'Frecuente'
-                              : c.customer_tier === 'nuevo'
-                                ? 'Nuevo'
-                                : 'Consumidor'}
-                          </span>
+                                  ? 'Nuevo'
+                                  : 'Consumidor'}
+                            </span>
+                            {custCredit && custCredit.totalUsd > 0 && (
+                              <span className="rounded-full bg-[#FEF3C7] border border-[#F59E0B] px-2 py-0.5 text-[10px] font-bold text-[#92400E]">
+                                CxC ${custCredit.totalUsd.toFixed(2)}
+                              </span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -337,6 +397,77 @@ export function PosView05CustomerSelector() {
                     </div>
                     <span className="mt-1 block text-[10px] text-[#52635A]">{activeCustHistory.lastDateLabel}</span>
                   </div>
+
+                  {/* Crédito pendiente (CxC) + Recordatorio WhatsApp */}
+                  {activeCustCredit && activeCustCredit.totalUsd > 0 && (
+                    <div className="mt-3 w-full rounded-2xl border border-[#F59E0B] bg-[#FFFBEB] p-4 text-left shadow-2xs space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
+                          Crédito pendiente ({activeCustCredit.sales.length})
+                        </span>
+                        <span className="text-sm font-black text-[#B45309]">
+                          ${activeCustCredit.totalUsd.toFixed(2)} USD
+                        </span>
+                      </div>
+
+                      <div className="max-h-32 space-y-1.5 overflow-y-auto pr-0.5">
+                        {activeCustCredit.sales.map((cs) => (
+                          <div
+                            key={cs.id}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-white/90 px-2.5 py-2 text-[11px] border border-[#FDE68A]"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-[#111827] truncate">{cs.sale_number}</p>
+                              <p className="text-[10px] text-[#52635A] truncate">
+                                {cs.products.map((p) => `${p.name} x${p.quantity}`).join(', ') || 'Compra a crédito'}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="font-extrabold text-[#92400E]">${cs.balance_due_usd.toFixed(2)}</span>
+                              <a
+                                href={buildCreditReminderWhatsAppUrl({
+                                  phone: resolvedActiveCust.phone,
+                                  customerName: resolvedActiveCust.legal_name,
+                                  businessName: tenantName,
+                                  sales: [cs],
+                                })}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Enviar recordatorio por WhatsApp de esta compra"
+                                className="rounded-lg bg-[#25D366] p-1.5 text-white hover:bg-[#1EBE5D]"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                              </a>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex gap-1.5 pt-1">
+                        <a
+                          href={buildCreditReminderWhatsAppUrl({
+                            phone: resolvedActiveCust.phone,
+                            customerName: resolvedActiveCust.legal_name,
+                            businessName: tenantName,
+                            sales: activeCustCredit.sales,
+                          })}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-[11px] font-bold text-white hover:bg-[#1EBE5D]"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          <span>Recordar por WhatsApp</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => navigateTo('POS-13')}
+                          className="rounded-xl border border-[#D97706] bg-white px-3 py-2 text-[11px] font-bold text-[#92400E] hover:bg-[#FEF3C7]"
+                        >
+                          Abonar
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-[#52635A]">

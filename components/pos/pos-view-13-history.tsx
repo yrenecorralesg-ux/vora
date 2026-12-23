@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Search, FileText, RotateCcw, ArrowLeft, Filter, DollarSign, CheckCircle2, AlertCircle, X, Download } from 'lucide-react';
+import { Search, FileText, RotateCcw, ArrowLeft, Filter, DollarSign, CheckCircle2, AlertCircle, X, Download, MessageCircle, CalendarClock } from 'lucide-react';
 import { usePos } from './pos-context';
+import { buildCreditReminderWhatsAppUrl } from '@/lib/pos-credit-whatsapp';
 import type { PosSale } from '@/lib/types';
 
 export function PosView13History() {
@@ -10,6 +11,7 @@ export function PosView13History() {
     sales,
     activeUser,
     activeBranch,
+    tenantName,
     registers,
     setLastConfirmedSale,
     navigateTo,
@@ -27,7 +29,13 @@ export function PosView13History() {
   const [commercialStatus, setCommercialStatus] = useState<string>('all');
   const [paymentStatus, setPaymentStatus] = useState<string>('all');
   const [paymentMethod, setPaymentMethod] = useState<string>('all');
+  const [creditOnly, setCreditOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const pendingCreditSales = sales.filter(
+    (s) => s.commercial_status !== 'anulada' && s.commercial_status !== 'devuelta' && Number(s.balance_due_usd || 0) > 0.01,
+  );
+  const totalPendingCreditUsd = pendingCreditSales.reduce((sum, s) => sum + Number(s.balance_due_usd || 0), 0);
 
   // Modal de Abono de Cuenta por Cobrar (CxC)
   const [debtSale, setDebtSale] = useState<PosSale | null>(null);
@@ -37,9 +45,15 @@ export function PosView13History() {
   const [debtNotes, setDebtNotes] = useState<string>('Abono en mostrador');
 
   const filteredSales = sales.filter((s) => {
+    if (creditOnly) {
+      if (s.commercial_status === 'anulada' || s.commercial_status === 'devuelta' || Number(s.balance_due_usd || 0) <= 0.01) {
+        return false;
+      }
+    } else if (selectedCashier !== 'all' && s.cashier_user_id !== selectedCashier) {
+      return false;
+    }
     if (selectedRegister !== 'all' && s.register_id !== selectedRegister) return false;
     if (selectedShift !== 'all' && s.shift_id !== selectedShift) return false;
-    if (selectedCashier !== 'all' && s.cashier_user_id !== selectedCashier) return false;
     if (commercialStatus !== 'all' && s.commercial_status !== commercialStatus) return false;
     if (paymentStatus !== 'all' && s.payment_status !== paymentStatus) return false;
     if (paymentMethod !== 'all') {
@@ -94,7 +108,24 @@ export function PosView13History() {
             Trazabilidad completa por caja, cajero y métodos de cobro en {activeBranch.name}.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {isFuncActive('pos_credit_sales') && (
+            <button
+              type="button"
+              onClick={() => setCreditOnly((prev) => !prev)}
+              className={`flex items-center gap-1.5 rounded-2xl border px-3.5 py-2 text-xs font-bold transition ${
+                creditOnly
+                  ? 'border-[#B45309] bg-[#FEF3C7] text-[#92400E] shadow-xs'
+                  : 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E] hover:bg-[#FEF3C7]'
+              }`}
+              title="Filtrar clientes con crédito pendiente por cobrar"
+            >
+              <CalendarClock className="h-4 w-4" />
+              <span>
+                Créditos pendientes ({pendingCreditSales.length} · ${totalPendingCreditUsd.toFixed(2)})
+              </span>
+            </button>
+          )}
           {isFuncActive('pos_accounting_export') && (
             <button
               type="button"
@@ -331,16 +362,47 @@ export function PosView13History() {
                       </button>
 
                       {sale.balance_due_usd > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDebtSale(sale);
-                            setPaymentAmountUsd(sale.balance_due_usd.toFixed(2));
-                          }}
-                          className="rounded-xl border border-[#D97706] bg-[#FEF3C7] px-2.5 py-1 text-[10px] font-bold text-[#92400E] hover:bg-[#FDE68A]"
-                        >
-                          Abonar CxC
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDebtSale(sale);
+                              setPaymentAmountUsd(sale.balance_due_usd.toFixed(2));
+                            }}
+                            className="rounded-xl border border-[#D97706] bg-[#FEF3C7] px-2.5 py-1 text-[10px] font-bold text-[#92400E] hover:bg-[#FDE68A]"
+                          >
+                            Abonar CxC
+                          </button>
+                          <a
+                            href={buildCreditReminderWhatsAppUrl({
+                              phone: sale.customer?.phone,
+                              customerName: sale.customer?.legal_name || 'Cliente',
+                              businessName: tenantName,
+                              sales: [
+                                {
+                                  id: sale.id,
+                                  sale_number: sale.sale_number,
+                                  balance_due_usd: Number(sale.balance_due_usd),
+                                  total_usd: Number(sale.total_usd),
+                                  created_at: sale.confirmed_at || sale.created_at,
+                                  due_date: sale.credit_due_date ?? null,
+                                  terms: sale.credit_terms ?? null,
+                                  products: (sale.lines ?? []).map((l) => ({
+                                    name: l.name_snapshot,
+                                    quantity: Number(l.quantity || 1),
+                                  })),
+                                },
+                              ],
+                            })}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Enviar recordatorio de pago por WhatsApp"
+                            className="inline-flex items-center gap-1 rounded-xl bg-[#25D366] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#1EBE5D]"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                            <span>Recordar</span>
+                          </a>
+                        </>
                       )}
 
                       {sale.commercial_status !== 'anulada' && sale.commercial_status !== 'devuelta' && (

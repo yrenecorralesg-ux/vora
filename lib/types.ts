@@ -346,6 +346,9 @@ export interface PosSale {
   wallet_change_deposited_usd?: number;
   wallet_used_usd?: number;
   applied_promotion_title?: string | null;
+  credit_terms?: string | null;
+  credit_due_date?: string | null;
+  credit_notes?: string | null;
 }
 
 export interface PosPromotion {
