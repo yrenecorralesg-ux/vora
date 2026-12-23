@@ -3,6 +3,7 @@ import { getSupabaseServiceClient } from '@/lib/supabase-server';
 import { authorizeTenantModuleApi, hasTenantPermission, permissionDenied } from '@/lib/tenant-api-auth';
 import {
   PosError,
+  getOpenShiftForUser,
   getShift,
   getTenantSettings,
   listCashMovements,
@@ -36,16 +37,10 @@ export async function GET(
       status: searchParams.get('status'),
     });
     const activeShift = registerId ? shifts.find((s) => s.status === 'abierto') ?? null : null;
-    // Turno abierto del usuario en cualquier caja (para avisarle si está en otra).
-    const { data: mine } = await service
-      .from('pos_shifts')
-      .select('id, register_id')
-      .eq('tenant_id', tenantId)
-      .eq('cashier_user_id', auth.access.userId)
-      .eq('status', 'abierto')
-      .maybeSingle();
+    // Turno abierto completo del usuario en cualquier caja (para reanudarlo o avisarle si está en otra).
+    const mine = await getOpenShiftForUser(service, tenantId, auth.access.userId);
     const movements = await listCashMovements(service, tenantId, searchParams.get('shift_id') ?? activeShift?.id);
-    return NextResponse.json({ ok: true, shifts, active_shift: activeShift, my_open_shift: mine ?? null, movements });
+    return NextResponse.json({ ok: true, shifts, active_shift: activeShift, my_open_shift: mine, movements });
   } catch (err) {
     const e = err as PosError;
     return NextResponse.json({ ok: false, error: e.message }, { status: e.status ?? 500 });
@@ -125,7 +120,39 @@ export async function POST(
       p_opening_ves: Number(body.opening_ves ?? 0),
       p_notes: body.notes ? String(body.notes).slice(0, 1000) : null,
     });
-    if (error) return NextResponse.json({ ok: false, error: sqlErrorMessage(error, 'No se pudo abrir el turno.') }, { status: 409 });
+    if (error) {
+      const existingOwn = await getOpenShiftForUser(service, tenantId, effective.userId);
+      if (existingOwn) {
+        if (existingOwn.register_id === body.register_id) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: 'Ya tienes un turno abierto en esta caja. Continúa operando en el turno activo o ciérralo primero.',
+              existing_shift: existingOwn,
+            },
+            { status: 409 },
+          );
+        }
+        const [{ data: regRow }, { data: brRow }] = await Promise.all([
+          service.from('pos_registers').select('name').eq('id', existingOwn.register_id).maybeSingle(),
+          service.from('tenant_branches').select('name').eq('id', existingOwn.branch_id).maybeSingle(),
+        ]);
+        const loc = regRow?.name
+          ? brRow?.name
+            ? `${regRow.name} (${brRow.name})`
+            : regRow.name
+          : 'otra caja';
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Ya tienes un turno abierto en ${loc}. Ciérralo antes de abrir uno nuevo.`,
+            existing_shift: existingOwn,
+          },
+          { status: 409 },
+        );
+      }
+      return NextResponse.json({ ok: false, error: sqlErrorMessage(error, 'No se pudo abrir el turno.') }, { status: 409 });
+    }
 
     if (offlineOpKey && id) {
       await service.from('pos_audit_events').insert({

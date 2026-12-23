@@ -621,6 +621,23 @@ export async function getShift(service: SupabaseClient, tenantId: string, shiftI
   return data ? mapShift(data) : null;
 }
 
+export async function getOpenShiftForUser(
+  service: SupabaseClient,
+  tenantId: string,
+  userId: string,
+): Promise<PosShift | null> {
+  const { data } = await service
+    .from('pos_shifts')
+    .select('*')
+    .eq('tenant_id', tenantId)
+    .eq('cashier_user_id', userId)
+    .eq('status', 'abierto')
+    .order('opened_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data ? mapShift(data) : null;
+}
+
 export async function listCashMovements(
   service: SupabaseClient,
   tenantId: string,

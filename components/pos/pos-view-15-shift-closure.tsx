@@ -24,6 +24,10 @@ export function PosView15ShiftClosure() {
     tenantName,
     tenantBranding,
     activeShift,
+    myOpenShift,
+    focusMyOpenShift,
+    registers,
+    branches,
     activeBranch,
     addCashMovement,
     closeShift,
@@ -71,9 +75,51 @@ export function PosView15ShiftClosure() {
 
   const shift = activeShift ?? closedShift;
   if (!shift) {
+    const hasOwnElsewhere = Boolean(myOpenShift && myOpenShift.status === 'abierto');
+    const ownRegName = hasOwnElsewhere
+      ? registers.find((r) => r.id === myOpenShift!.register_id)?.name ?? 'otra caja'
+      : '';
+    const ownBranchName = hasOwnElsewhere
+      ? branches.find((b) => b.id === myOpenShift!.branch_id)?.name ?? ''
+      : '';
     return (
-      <div className="rounded-3xl border border-[#DCE3DF] bg-white p-8 text-center text-xs text-[#52635A]">
-        No hay ningún turno abierto actualmente en la caja seleccionada.
+      <div className="mx-auto max-w-xl rounded-3xl border border-[#DCE3DF] bg-white p-8 text-center shadow-sm">
+        <p className="text-sm font-bold text-[#111827]">
+          {hasOwnElsewhere
+            ? `Tienes un turno abierto en ${ownRegName}${ownBranchName ? ` (${ownBranchName})` : ''}`
+            : 'No hay ningún turno abierto actualmente en la caja seleccionada.'}
+        </p>
+        <p className="mt-1 text-xs text-[#52635A]">
+          {hasOwnElsewhere
+            ? 'Cambia a esa caja para ver movimientos, realizar el arqueo o cerrar tu turno.'
+            : 'Para registrar movimientos o realizar un arqueo, primero abre un turno de caja.'}
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {hasOwnElsewhere ? (
+            <button
+              type="button"
+              onClick={() => focusMyOpenShift()}
+              className="rounded-2xl bg-[#1E6B4E] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#16523B]"
+            >
+              Ir al arqueo de {ownRegName}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigateTo('POS-02')}
+              className="rounded-2xl bg-[#1E6B4E] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#16523B]"
+            >
+              Abrir turno de caja
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigateTo('POS-01')}
+            className="rounded-2xl border border-[#DCE3DF] bg-white px-5 py-2.5 text-xs font-bold text-[#111827] hover:bg-[#F6F5F0]"
+          >
+            Volver al inicio
+          </button>
+        </div>
       </div>
     );
   }

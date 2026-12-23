@@ -21,7 +21,13 @@ export function PosView01Dashboard() {
   const {
     activeUser,
     activeBranch,
+    activeRegister,
     activeShift,
+    myOpenShift,
+    focusMyOpenShift,
+    registers,
+    branches,
+    can,
     navigateTo,
     sales,
     returns,
@@ -38,7 +44,18 @@ export function PosView01Dashboard() {
   const primaryColor = tenantBranding?.primaryColor || 'var(--crm-primary, #1E6B4E)';
   const secondaryColor = tenantBranding?.secondaryColor || 'var(--crm-secondary, #1E6B4E)';
 
-  const isShiftOpen = activeShift && activeShift.status === 'abierto';
+  const isShiftOpen = Boolean(activeShift && activeShift.status === 'abierto');
+  const isOwnShiftOpen = Boolean(isShiftOpen && (!me?.id || activeShift!.cashier_user_id === me.id));
+  const isOtherCashierShift = Boolean(isShiftOpen && me?.id && activeShift!.cashier_user_id !== me.id);
+  const hasMyOpenShiftElsewhere = Boolean(
+    myOpenShift && myOpenShift.status === 'abierto' && myOpenShift.register_id !== activeRegister.id,
+  );
+  const myOpenRegisterName = hasMyOpenShiftElsewhere
+    ? registers.find((r) => r.id === myOpenShift!.register_id)?.name ?? 'otra caja'
+    : '';
+  const myOpenBranchName = hasMyOpenShiftElsewhere
+    ? branches.find((b) => b.id === myOpenShift!.branch_id)?.name ?? ''
+    : '';
 
   // Métricas reales: "hoy" en hora de Caracas; la caja solo cuenta el turno abierto.
   const dayKey = (iso: string | null | undefined) =>
@@ -78,16 +95,30 @@ export function PosView01Dashboard() {
   const firstName = me ? activeUser.name.split(' ')[0] : '';
 
   const handleStartSale = () => {
-    if (!isShiftOpen) {
+    if (isOwnShiftOpen) {
+      navigateTo('POS-05');
+      return;
+    }
+    if (hasMyOpenShiftElsewhere) {
+      focusMyOpenShift();
+      navigateTo('POS-05');
+      return;
+    }
+    if (isOtherCashierShift) {
       showNotification(
-        'Turno requerido',
-        'No existe un turno abierto en la caja actual. Debe aperturar turno antes de operar ventas.',
+        'Caja ocupada por otro operador',
+        `La caja actual tiene un turno abierto por ${activeShift!.cashier_name_snapshot || 'otro cajero'}. Selecciona otra caja para abrir tu turno.`,
         'alert',
       );
       navigateTo('POS-02');
       return;
     }
-    navigateTo('POS-05');
+    showNotification(
+      'Turno requerido',
+      'No existe un turno abierto en la caja actual. Debe aperturar turno antes de operar ventas.',
+      'alert',
+    );
+    navigateTo('POS-02');
   };
 
   return (
@@ -99,7 +130,13 @@ export function PosView01Dashboard() {
             {firstName ? `¡Hola, ${firstName}!` : '¡Hola!'}
           </h1>
           <p className="mt-1 text-sm font-medium text-[#52635A]">
-            {isShiftOpen ? 'Todo listo para vender' : 'Abre la caja para empezar a vender'}
+            {isOwnShiftOpen
+              ? `Todo listo para vender · ${activeRegister.name}`
+              : hasMyOpenShiftElsewhere
+                ? `Tienes un turno abierto en ${myOpenRegisterName}${myOpenBranchName ? ` (${myOpenBranchName})` : ''}`
+                : isOtherCashierShift
+                  ? `${activeRegister.name} ocupada por ${activeShift!.cashier_name_snapshot || 'otro cajero'}`
+                  : 'Abre la caja para empezar a vender'}
           </p>
         </div>
 
@@ -159,7 +196,16 @@ export function PosView01Dashboard() {
         {/* 2. Abrir / Gestionar Caja */}
         <button
           type="button"
-          onClick={() => navigateTo(isShiftOpen ? 'POS-15' : 'POS-02')}
+          onClick={() => {
+            if (isOwnShiftOpen) {
+              navigateTo('POS-15');
+            } else if (hasMyOpenShiftElsewhere) {
+              focusMyOpenShift();
+              navigateTo('POS-15');
+            } else {
+              navigateTo('POS-02');
+            }
+          }}
           className="group flex flex-col items-center justify-center rounded-3xl border border-[#E5E9E7] bg-white p-6 shadow-xs transition-all hover:shadow-md aspect-square"
         >
           <div
@@ -172,7 +218,7 @@ export function PosView01Dashboard() {
             <Coins className="h-8 w-8" />
           </div>
           <span className="mt-4 text-sm font-bold text-[#111827]">
-            {isShiftOpen ? 'Caja activa' : 'Abrir caja'}
+            {isOwnShiftOpen ? 'Caja activa' : hasMyOpenShiftElsewhere ? 'Mi turno activo' : 'Abrir caja'}
           </span>
         </button>
 
@@ -242,20 +288,59 @@ export function PosView01Dashboard() {
         </div>
       </div>
 
+      {hasMyOpenShiftElsewhere && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#F59E0B] bg-[#FFFBEB] p-4 text-xs text-[#92400E] shadow-xs">
+          <div>
+            <p className="font-bold">
+              Ya tienes un turno abierto en {myOpenRegisterName}
+              {myOpenBranchName ? ` (${myOpenBranchName})` : ''}.
+            </p>
+            <p className="mt-0.5 text-[11px]">
+              Abierto a las {new Date(myOpenShift!.opened_at).toLocaleTimeString('es-VE')}. Puedes continuar operando en esa caja o cerrarla antes de abrir otra.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => focusMyOpenShift()}
+              className="rounded-xl bg-[#92400E] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90"
+            >
+              Cambiar a mi caja activa
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                focusMyOpenShift();
+                navigateTo('POS-15');
+              }}
+              className="rounded-xl border border-[#92400E] bg-white px-3.5 py-2 text-xs font-bold text-[#92400E] hover:bg-[#FEF3C7]"
+            >
+              Cerrar ese turno
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Caja - Sede Principal */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <h2 className="text-lg font-bold text-[#111827]">
-              Caja - {activeBranch.name}
+              {activeRegister.id ? `${activeRegister.name} · ${activeBranch.name}` : `Caja - ${activeBranch.name}`}
             </h2>
             <span
-              className={`rounded-full px-3 py-0.5 text-xs font-bold ${isShiftOpen
+              className={`rounded-full px-3 py-0.5 text-xs font-bold ${isOwnShiftOpen
                 ? 'border border-[#86EFAC] bg-[#DCFCE7] text-[#14532D]'
-                : 'border border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]'
+                : isOtherCashierShift
+                  ? 'border border-[#FDBA74] bg-[#FFEDD5] text-[#9A3412]'
+                  : 'border border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]'
                 }`}
             >
-              {isShiftOpen ? 'Abierta' : 'Cerrada'}
+              {isOwnShiftOpen
+                ? 'Abierta'
+                : isOtherCashierShift
+                  ? `Ocupada (${activeShift!.cashier_name_snapshot || 'otro cajero'})`
+                  : 'Cerrada'}
             </span>
           </div>
 
@@ -327,13 +412,34 @@ export function PosView01Dashboard() {
 
         {/* Botones de Acción Inferiores */}
         <div className="flex flex-wrap items-center gap-4 pt-2">
-          <button
-            type="button"
-            onClick={() => navigateTo('POS-15')}
-            className="flex-1 rounded-2xl border-2 border-[#C83E3B] bg-white py-3.5 text-center text-sm font-bold text-[#B91C1C] shadow-xs transition hover:bg-[#FEF2F2]"
-          >
-            Cerrar caja
-          </button>
+          {isOwnShiftOpen || (isOtherCashierShift && can('pos.refunds.approve')) ? (
+            <button
+              type="button"
+              onClick={() => navigateTo('POS-15')}
+              className="flex-1 rounded-2xl border-2 border-[#C83E3B] bg-white py-3.5 text-center text-sm font-bold text-[#B91C1C] shadow-xs transition hover:bg-[#FEF2F2]"
+            >
+              Cerrar caja
+            </button>
+          ) : hasMyOpenShiftElsewhere ? (
+            <button
+              type="button"
+              onClick={() => {
+                focusMyOpenShift();
+                navigateTo('POS-15');
+              }}
+              className="flex-1 rounded-2xl border-2 border-[#C83E3B] bg-white py-3.5 text-center text-sm font-bold text-[#B91C1C] shadow-xs transition hover:bg-[#FEF2F2]"
+            >
+              Ir a cerrar mi turno ({myOpenRegisterName})
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigateTo('POS-02')}
+              className="flex-1 rounded-2xl border-2 border-[#1E6B4E] bg-white py-3.5 text-center text-sm font-bold text-[#1E6B4E] shadow-xs transition hover:bg-[#ECFDF5]"
+            >
+              Abrir caja
+            </button>
+          )}
           <button
             type="button"
             onClick={() => navigateTo('POS-13')}

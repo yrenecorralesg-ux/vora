@@ -53,6 +53,7 @@ export interface PosOfflineSnapshot {
   shifts: PosShift[];
   cashMovements: PosCashMovement[];
   activeShift: PosShift | null;
+  myOpenShift?: PosShift | null;
   fiscalIntegration: PosFiscalIntegration | null;
 }
 

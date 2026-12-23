@@ -182,6 +182,8 @@ interface PosContextType {
 
   // Operational State
   activeShift: PosShift | null;
+  myOpenShift: PosShift | null;
+  focusMyOpenShift: () => void;
   refreshActiveShift: () => Promise<void>;
   exchangeRate: number;
   settings: PosSettings;
@@ -438,6 +440,7 @@ export function PosProvider({
   const [registers, setRegisters] = useState<PosRegister[]>([]);
   const [customers, setCustomers] = useState<PosCustomer[]>([]);
   const [activeShift, setActiveShift] = useState<PosShift | null>(null);
+  const [myOpenShift, setMyOpenShift] = useState<PosShift | null>(null);
   const [sales, setSales] = useState<PosSale[]>([]);
   const [returns, setReturns] = useState<PosSaleReturn[]>([]);
   const [shifts, setShifts] = useState<PosShift[]>([]);
@@ -476,6 +479,8 @@ export function PosProvider({
   const offlineOperatorKeyRef = useRef<{ userId: string; signingKey: CryptoKey } | null>(null);
   const switchedOfflineUserRef = useRef<PosMe | null>(null);
   const snapshotHydratedRef = useRef<boolean>(false);
+  const userSelectedRegisterRef = useRef<boolean>(false);
+  const shiftRequestSeqRef = useRef<number>(0);
 
   // Tasa de cambio BCV / API
   const [exchangeRate, setExchangeRate] = useState<number>(0);
@@ -606,6 +611,7 @@ export function PosProvider({
     shifts,
     cashMovements,
     activeShift,
+    myOpenShift,
     fiscalIntegration,
     lastSyncedAt,
   });
@@ -638,6 +644,7 @@ export function PosProvider({
     shifts,
     cashMovements,
     activeShift,
+    myOpenShift,
     fiscalIntegration,
     lastSyncedAt,
   };
@@ -679,6 +686,7 @@ export function PosProvider({
         shifts: s.shifts,
         cashMovements: s.cashMovements,
         activeShift: s.activeShift,
+        myOpenShift: s.myOpenShift,
         fiscalIntegration: s.fiscalIntegration,
       });
     },
@@ -697,9 +705,9 @@ export function PosProvider({
     [settings.tenant_id],
   );
 
-  // Si aún quedan operaciones pendientes en cola, bloqueamos sobreescritura ciega desde servidor
+  // Si aún quedan operaciones pendientes (no rechazadas) en cola, bloqueamos sobreescritura ciega desde servidor
   const hasUnsettledQueueFor = (types: OfflineOperation['type'][]) =>
-    getOfflineQueue(activeTenantSlug).some((op) => types.includes(op.type));
+    getOfflineQueue(activeTenantSlug).some((op) => !op.rejected && types.includes(op.type));
 
   const reloadProducts = async () => {
     try {
@@ -763,12 +771,37 @@ export function PosProvider({
     }
   };
 
+  const selectBranch = useCallback((id: string) => {
+    userSelectedRegisterRef.current = true;
+    setActiveBranchId(id);
+    const branchRegs = latestStateRef.current.registers.filter((r) => r.branch_id === id);
+    if (branchRegs.length && !branchRegs.some((r) => r.id === latestStateRef.current.activeRegisterId)) {
+      setActiveRegisterId(branchRegs[0].id);
+    }
+  }, []);
+
+  const selectRegister = useCallback((id: string) => {
+    userSelectedRegisterRef.current = true;
+    setActiveRegisterId(id);
+    const reg = latestStateRef.current.registers.find((r) => r.id === id);
+    if (reg && reg.branch_id && reg.branch_id !== latestStateRef.current.activeBranchId) {
+      setActiveBranchId(reg.branch_id);
+    }
+  }, []);
+
   const reloadBranches = async () => {
     try {
       const data = await getJson('/branches');
       const list: PosBranch[] = Array.isArray(data.branches) ? data.branches : [];
       setBranches(list);
-      if (list.length && !list.some((b) => b.id === activeBranchId)) setActiveBranchId(list[0].id);
+      if (list.length) {
+        setActiveBranchId((prev) => {
+          if (prev && list.some((b) => b.id === prev)) return prev;
+          const curReg = latestStateRef.current.registers.find((r) => r.id === latestStateRef.current.activeRegisterId);
+          if (curReg && list.some((b) => b.id === curReg.branch_id)) return curReg.branch_id;
+          return list[0].id;
+        });
+      }
     } catch (err) {
       console.warn('[pos-context] reloadBranches error:', err);
     }
@@ -779,7 +812,14 @@ export function PosProvider({
       const data = await getJson('/registers');
       const list: PosRegister[] = Array.isArray(data.registers) ? data.registers : [];
       setRegisters(list);
-      if (list.length && !list.some((r) => r.id === activeRegisterId)) setActiveRegisterId(list[0].id);
+      if (list.length) {
+        setActiveRegisterId((prev) => {
+          if (prev && list.some((r) => r.id === prev)) return prev;
+          const curBranch = latestStateRef.current.activeBranchId;
+          const inBranch = curBranch ? list.find((r) => r.branch_id === curBranch) : null;
+          return (inBranch ?? list[0]).id;
+        });
+      }
     } catch (err) {
       console.warn('[pos-context] reloadRegisters error:', err);
     }
@@ -834,11 +874,31 @@ export function PosProvider({
     }
   };
 
-  const reloadShifts = async () => {
+  const reloadShifts = async (overrideRegisterId?: string) => {
+    const seq = ++shiftRequestSeqRef.current;
     try {
-      const q = activeRegisterId ? `?register_id=${encodeURIComponent(activeRegisterId)}` : '';
+      const regId = overrideRegisterId !== undefined ? overrideRegisterId : latestStateRef.current.activeRegisterId;
+      const q = regId ? `?register_id=${encodeURIComponent(regId)}` : '';
       const data = await getJson(`/shifts${q}`);
+      if (seq !== shiftRequestSeqRef.current) return;
       if (!hasUnsettledQueueFor(['shift_open', 'cash_movement', 'sale', 'debt_payment', 'sale_return', 'shift_close'])) {
+        const serverMyOpen: PosShift | null = data.my_open_shift ?? null;
+        setMyOpenShift(serverMyOpen);
+
+        // Si el usuario tiene un turno abierto y aún no eligió otra caja manualmente, enfocamos su turno activo.
+        if (
+          !userSelectedRegisterRef.current &&
+          serverMyOpen &&
+          serverMyOpen.status === 'abierto' &&
+          serverMyOpen.register_id &&
+          serverMyOpen.register_id !== regId
+        ) {
+          if (serverMyOpen.branch_id) setActiveBranchId(serverMyOpen.branch_id);
+          setActiveRegisterId(serverMyOpen.register_id);
+          setActiveShift(serverMyOpen);
+          return;
+        }
+
         setShifts(Array.isArray(data.shifts) ? data.shifts : []);
         setActiveShift(data.active_shift ?? null);
         setCashMovements(Array.isArray(data.movements) ? data.movements : []);
@@ -847,6 +907,19 @@ export function PosProvider({
       console.warn('[pos-context] reloadShifts error:', err);
     }
   };
+
+  const focusMyOpenShift = useCallback(() => {
+    const mine = latestStateRef.current.myOpenShift;
+    if (!mine || mine.status !== 'abierto') return;
+    userSelectedRegisterRef.current = true;
+    if (mine.branch_id) setActiveBranchId(mine.branch_id);
+    if (mine.register_id) setActiveRegisterId(mine.register_id);
+    setActiveShift(mine);
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      void reloadShifts(mine.register_id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const reloadStaff = async () => {
     try {
@@ -915,6 +988,7 @@ export function PosProvider({
   useEffect(() => {
     let cancelled = false;
     snapshotHydratedRef.current = false;
+    userSelectedRegisterRef.current = false;
     switchedOfflineUserRef.current = null;
     offlineOperatorKeyRef.current = null;
 
@@ -953,6 +1027,7 @@ export function PosProvider({
         setShifts(snap.shifts);
         setCashMovements(snap.cashMovements);
         setActiveShift(snap.activeShift);
+        setMyOpenShift(snap.myOpenShift ?? null);
         setFiscalIntegration(snap.fiscalIntegration ?? null);
         setLastSyncedAt(snap.savedAt);
 
@@ -1009,7 +1084,7 @@ export function PosProvider({
   // Turno abierto de la caja seleccionada
   useEffect(() => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    void reloadShifts().then(() => persistSnapshotNow());
+    void reloadShifts(activeRegisterId).then(() => persistSnapshotNow());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTenantSlug, activeRegisterId]);
 
@@ -1026,6 +1101,7 @@ export function PosProvider({
     shifts,
     cashMovements,
     activeShift,
+    myOpenShift,
     settings,
     exchangeRate,
     branches,
@@ -1477,6 +1553,7 @@ export function PosProvider({
         if (res?.me) {
           switchedOfflineUserRef.current = null;
           offlineOperatorKeyRef.current = null;
+          userSelectedRegisterRef.current = false;
           setMe(res.me);
           await Promise.all([reloadStaff(), reloadShifts()]);
           return { ok: true };
@@ -1511,6 +1588,13 @@ export function PosProvider({
     };
     switchedOfflineUserRef.current = nextMe;
     setMe(nextMe);
+    const offlineMine = shifts.find((s) => s.cashier_user_id === nextMe.id && s.status === 'abierto') ?? null;
+    setMyOpenShift(offlineMine);
+    if (offlineMine) {
+      if (offlineMine.branch_id) setActiveBranchId(offlineMine.branch_id);
+      setActiveRegisterId(offlineMine.register_id);
+      setActiveShift(offlineMine);
+    }
     return { ok: true };
   };
 
@@ -1544,10 +1628,18 @@ export function PosProvider({
         });
         const data = await res.json().catch(() => null);
         if (res.ok && data?.ok && data.shift) {
-          await reloadShifts();
+          await reloadShifts(params.registerId);
           return { ok: true, shift: data.shift as PosShift };
         }
         if (res.status >= 400 && res.status < 500) {
+          if (data?.existing_shift) {
+            const existing = data.existing_shift as PosShift;
+            setMyOpenShift(existing);
+            if (existing.register_id === params.registerId) {
+              setActiveShift(existing);
+            }
+          }
+          void reloadShifts(params.registerId);
           return { ok: false, error: data?.error ?? 'No se pudo abrir el turno.' };
         }
       } catch (err) {
@@ -1560,7 +1652,9 @@ export function PosProvider({
     if (activeShift && activeShift.status === 'abierto') {
       return { ok: false, error: 'La caja seleccionada ya posee un turno abierto.' };
     }
-    const existingOwn = shifts.find((s) => s.cashier_user_id === activeUser.id && s.status === 'abierto');
+    const existingOwn =
+      (myOpenShift && myOpenShift.status === 'abierto' ? myOpenShift : null) ??
+      shifts.find((s) => s.cashier_user_id === activeUser.id && s.status === 'abierto');
     if (existingOwn) {
       return { ok: false, error: 'Ya tienes un turno abierto en otra caja. Ciérralo antes de abrir uno nuevo.' };
     }
@@ -1602,6 +1696,7 @@ export function PosProvider({
     });
     refreshQueueState(activeTenantSlug);
     setActiveShift(provisionalShift);
+    setMyOpenShift(provisionalShift);
     setShifts((prev) => [provisionalShift, ...prev]);
     return { ok: true, shift: provisionalShift, offline: true };
   };
@@ -1803,6 +1898,7 @@ export function PosProvider({
     });
     refreshQueueState(activeTenantSlug);
     setActiveShift(null);
+    setMyOpenShift((prev) => (prev?.id === closed.id ? null : prev));
     setShifts((prev) => prev.map((s) => (s.id === closed.id ? closed : s)));
     return { ok: true, shift: closed, offline: true };
   };
@@ -2611,17 +2707,19 @@ export function PosProvider({
         activeTenantSlug,
         setActiveTenantSlug,
         activeBranchId,
-        setActiveBranchId,
+        setActiveBranchId: selectBranch,
         activeBranch,
         activeUser,
         me,
         can,
         activeRegisterId,
-        setActiveRegisterId,
+        setActiveRegisterId: selectRegister,
         activeRegister,
         currentView,
         navigateTo,
         activeShift,
+        myOpenShift,
+        focusMyOpenShift,
         refreshActiveShift,
         exchangeRate,
         refreshExchangeRate,

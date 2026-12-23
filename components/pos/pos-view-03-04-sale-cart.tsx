@@ -47,6 +47,9 @@ export function PosView0304SaleCart() {
     navigateTo,
     showNotification,
     activeShift,
+    myOpenShift,
+    focusMyOpenShift,
+    registers,
     parkedSales,
     parkCurrentSale,
     resumeParkedSale,
@@ -330,17 +333,29 @@ export function PosView0304SaleCart() {
     <div className="space-y-6">
       {/* Alerta si el turno no está abierto */}
       {!activeShift && (
-        <div className="flex items-center justify-between rounded-3xl border border-[#FDE68A] bg-[#FEF3C7] p-4 text-xs font-semibold text-[#92400E] shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-3xl border border-[#FDE68A] bg-[#FEF3C7] p-4 text-xs font-semibold text-[#92400E] shadow-xs">
           <span>
-            No hay turno abierto en esta caja. Para procesar cobros, debe realizar la apertura formal.
+            {myOpenShift && myOpenShift.status === 'abierto'
+              ? `Tienes un turno abierto en ${registers.find((r) => r.id === myOpenShift.register_id)?.name ?? 'otra caja'}. Cambia a esa caja para cobrar.`
+              : 'No hay turno abierto en esta caja. Para procesar cobros, debe realizar la apertura formal.'}
           </span>
-          <button
-            type="button"
-            onClick={() => navigateTo('POS-02')}
-            className="rounded-2xl border border-[#92400E] bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider hover:bg-[#FEF3C7]"
-          >
-            Aperturar Turno
-          </button>
+          {myOpenShift && myOpenShift.status === 'abierto' ? (
+            <button
+              type="button"
+              onClick={() => focusMyOpenShift()}
+              className="rounded-2xl border border-[#92400E] bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider hover:bg-[#FEF3C7]"
+            >
+              Cambiar a mi caja activa
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigateTo('POS-02')}
+              className="rounded-2xl border border-[#92400E] bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider hover:bg-[#FEF3C7]"
+            >
+              Aperturar Turno
+            </button>
+          )}
         </div>
       )}
 
